@@ -466,44 +466,30 @@ class SourceFiles:
     def latest_payments(self):
         return {p["id"]: p for seq, kind, p in self.read("payments")}
 
-    def _payment_changes(self, scenario):
-        records = self.latest_payments()
-        if scenario == "new":
-            count = sum(key.startswith("RD-09-D") for key in records)
-            for i in range(count, count + 3):
-                payment = payment_record(
-                    random.Random(19003 + i), 9, 30, i, status="paid"
-                )
-                payment["id"] = f"RD-09-D{i + 1:04}"
+    def _payment_changes(self, scenario, day, number, payment_id):
+        if scenario in ("new", "pending"):
+            rng = random.Random(f"manual:{day}:{number}")
+            for index in range(1, (3 if scenario == "new" else 1) + 1):
+                payment = payment_record(rng, day.month, day.day, index,
+                                         status="paid" if scenario == "new" else "pending")
+                payment.update(id=f"RD-{day:%Y%m}-D{number:08}-{index}", date=day.isoformat())
                 yield "payments", payment
             return
+        records = self.latest_payments()
         expected = "paid" if scenario == "refund" else "pending"
-        reversed_ids = {
-            row["original_id"] for row in records.values() if row["kind"] == "refund"
-        }
-        for row in sorted(records.values(), key=lambda p: p["id"]):
-            if (
-                row["date"][:7] != "2026-09"
-                or row["kind"] != "payment"
-                or row["status"] != expected
-                or row["id"] in reversed_ids
-            ):
-                continue
-            if scenario == "refund":
-                yield "payments", refund_record(row, "2026-09-30")
-            else:
-                yield (
-                    "payments",
-                    dict(
-                        row,
-                        status="paid",
-                        fee=processing_fee(row["amount"], row["channel"]),
-                    ),
-                )
-            return
-        raise ValueError(
-            "В учебном кабинете закончились подходящие операции за сентябрь"
-        )
+        reversed_ids = {row["original_id"] for row in records.values() if row["kind"] == "refund"}
+        eligible = (row for row in records.values()
+                    if row["kind"] == "payment" and row["status"] == expected
+                    and row["date"] <= day.isoformat() and row["id"] not in reversed_ids
+                    and (scenario == "refund" or row["date"][:7] == day.strftime("%Y-%m"))
+                    and (payment_id is None or row["id"] == payment_id))
+        row = max(eligible, key=lambda p: (p["date"], p["time"], p["id"]), default=None)
+        if row is None:
+            raise ValueError("Для выбранной даты и операции нет подходящего платежа.")
+        if scenario == "refund":
+            yield "payments", refund_record(row, day.isoformat())
+        else:
+            yield "payments", dict(row, status="paid", fee=processing_fee(row["amount"], row["channel"]))
 
     def _next_number(self, source):
         packets = self._packets(source)
@@ -533,22 +519,23 @@ class SourceFiles:
             raise ValueError("Источник не поддерживает поток событий")
         self._write(source, number, [(kind, record)])
 
-    def stage(self, source, scenario):
-        if scenario not in ("new", "correction", "refund") or (
+    def stage(self, source, scenario, event_date=None, payment_id=None):
+        if scenario not in ("new", "pending", "correction", "refund") or (
             source != "payments" and scenario != "new"
         ):
             raise ValueError("Выберите допустимое событие источника")
+        day = datetime.now(_MOSCOW).date() if event_date is None else date.fromisoformat(_iso_day(event_date))
         number = self._next_number(source)
         if source == "payments":
-            changes = list(self._payment_changes(scenario))
+            changes = list(self._payment_changes(scenario, day, number, payment_id))
         elif source == "programs":
-            expense_id = f"EX-09-D{number:04}"
+            expense_id = f"EX-{day:%Y%m}-D{number:04}"
             changes = [
                 (
                     "expenses",
                     {
                         "id": expense_id,
-                        "date": "2026-09-26",
+                        "date": day.isoformat(),
                         "program": "travel",
                         "category": "Проезд к месту лечения",
                         "amount": 425000,
@@ -557,8 +544,8 @@ class SourceFiles:
                 (
                     "aid",
                     {
-                        "id": f"AH-09-D{number:04}",
-                        "date": "2026-09-30",
+                        "id": f"AH-{day:%Y%m}-D{number:04}",
+                        "date": day.isoformat(),
                         "program": "travel",
                         "recipient": f"B-D{number:04}",
                         "expense_id": expense_id,
@@ -572,7 +559,7 @@ class SourceFiles:
                     "crm_events",
                     {
                         "id": f"CRM-D{number:04}",
-                        "date": "2026-09-30",
+                        "date": day.isoformat(),
                         "campaign_id": "medicine-1",
                         "event_type": "Встреча сообщества",
                         "registrations": 15 + number,
@@ -580,7 +567,7 @@ class SourceFiles:
                 )
             ]
         elif source == "traffic":
-            key = "2026-09-30:medicine-1"
+            key = f"{day}:medicine-1"
             current = next(
                 (
                     p
@@ -595,7 +582,7 @@ class SourceFiles:
                     "traffic_daily",
                     {
                         "id": key,
-                        "date": "2026-09-30",
+                        "date": day.isoformat(),
                         "campaign_id": "medicine-1",
                         "visits": visits,
                     },

@@ -19,9 +19,9 @@ class Provider:
         self.files.ensure_seeded()
         self.locks = {s: threading.Lock() for s in HTTP_SOURCES}
 
-    def events(self, source, scenario):
+    def events(self, source, scenario, event_date=None, payment_id=None):
         with self.locks[source]:
-            count = self.files.stage(source, scenario)
+            count = self.files.stage(source, scenario, event_date, payment_id)
         return {"source": source, "records": count}
 
     def generate(self, stop, interval):
@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not 1 <= size <= 1024:
                     raise ValueError("Некорректный размер события")
                 body = json.loads(self.rfile.read(size))
-                return self.json(201, self.provider.events(source, body["scenario"]))
+                return self.json(201, self.provider.events(source, body["scenario"], body.get("date"), body.get("payment_id")))
             return self.json(404, {"error": "Неизвестный метод кабинета"})
         except (KeyError, ValueError, IndexError, TypeError, OSError) as exc:
             return self.json(400, {"error": str(exc)})

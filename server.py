@@ -19,6 +19,7 @@ import uuid
 
 from psycopg import Error as DatabaseError, sql
 
+from backend.packet_watcher import watch_sources
 from backend.auth import Accounts, REALM
 from backend.db import connect
 from backend.connectors_catalog import CATALOG, SOURCE_DESCRIPTIONS, SOURCE_NAMES
@@ -96,7 +97,7 @@ class Application:
         self.excel_pg_password = os.environ.get("EXCEL_READER_PASSWORD")
         self.accounts.initialize(self.odata_user, self.odata_password)
         self.store = Store(dsn, source_dir=source_dir)
-        self.interval = interval
+        self.retry_interval = interval
         self.event_interval = int(os.getenv("EVENT_INTERVAL", "30"))
         self.stop_event = threading.Event()
         self.pg_server = "127.0.0.1:" + os.environ.get("EXCEL_PG_PORT", "55432")
@@ -138,7 +139,7 @@ class Application:
             raise ValueError("За выбранный месяц нет данных")
         for source in data["sources"]:
             source.update(SOURCE_DESCRIPTIONS[source["id"]])
-        data["schedule_seconds"] = self.interval
+        data["today"] = now()[:10]
         data["event_seconds"] = self.event_interval
         return data
 
@@ -172,19 +173,10 @@ class Application:
                          dict(item, workbook=build_xlsx(data, version=version)))
         return dict(item, url="/api/files/" + item["id"])
 
-    def schedule(self):
-        while not self.stop_event.wait(self.interval):
-            for source in SOURCE_NAMES:
-                if self.stop_event.is_set():
-                    return
-                try:
-                    self.store.sync(scenario="normal", source=source, trigger="schedule")
-                except Exception:
-                    logging.exception("Не удалось обновить источник %s", source)
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Ryadom/2.5"
+    server_version = "Ryadom/2.6"
 
     def __init__(self, *args, app, **kwargs):
         self.app = app
@@ -273,10 +265,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(self.app.archive(data.get("month", month)), 201)
                 if url.path in ("/api/sync", "/api/stage"):
                     scenario, source = data.get("scenario", "normal"), data.get("source", "payments")
-                    if source not in SOURCE_NAMES or scenario not in ("normal","new","refund","correction","failure"):
+                    if source not in SOURCE_NAMES or scenario not in ("normal","new","pending","refund","correction","failure"):
                         raise ValueError("Неизвестный источник или сценарий")
                     fn = self.app.store.sync if url.path == "/api/sync" else self.app.store.stage
-                    result = fn(scenario=scenario, source=source)
+                    result = fn(scenario=scenario, source=source, event_date=data.get("date"), payment_id=data.get("payment_id"))
                     return self.send_json(result)
                 return self.send_json({"error": "Действие не найдено"}, 404)
             if url.path == "/api/excel-credentials":
@@ -297,6 +289,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("Выберите вариант Excel")
                 return self.send_json({"login": login, "password": password})
+            if url.path == "/api/payment-options":
+                day = date.fromisoformat(query.get("date", [""])[0])
+                return self.send_json(self.app.store.payment_options(query.get("scenario", [""])[0], day))
             if url.path == "/api/live":
                 return self.send_json(self.app.live_payment())
             if url.path == "/api/catalog":
@@ -377,13 +372,13 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description="Платформа данных фонда «Рядом»")
     parser.add_argument("--port", type=int, default=int(os.environ.get("HTTP_PORT", "8765")))
-    parser.add_argument("--interval", type=int, default=int(os.environ.get("LOAD_INTERVAL", "15")))
+    parser.add_argument("--retry-interval", "--interval", type=int, default=int(os.environ.get("RETRY_INTERVAL", "30")))
     args = parser.parse_args()
-    if args.interval < 1:
+    if args.retry_interval < 1:
         parser.error("Интервал должен быть положительным")
-    app = Application(os.environ.get("DATABASE_URL", ""), args.interval)
+    app = Application(os.environ.get("DATABASE_URL", ""), args.retry_interval)
     server = ThreadingHTTPServer((os.environ.get("HTTP_BIND","127.0.0.1"), args.port), partial(Handler, app=app))
-    worker = threading.Thread(target=app.schedule, daemon=True)
+    worker = threading.Thread(target=watch_sources, args=(app.store, app.stop_event, app.retry_interval), daemon=True)
     worker.start()
     print(f"Рядом · PostgreSQL · http://127.0.0.1:{server.server_port}/", flush=True)
     try:

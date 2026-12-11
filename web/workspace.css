@@ -510,6 +510,8 @@
   gap: 16px;
   font-size: 14px;
 }
+.ws-modal-main [data-event-payment]:empty { display: none; }
+.ws-modal-main input[type="date"] { min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
 .ws-modal-main label {
   display: grid;
   gap: 7px;

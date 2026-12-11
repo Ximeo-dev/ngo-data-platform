@@ -151,24 +151,13 @@
         : '');
     $('#month-select')?.addEventListener('change', (e) => navigate(state.page, {}, e.target.value));
   }
-  function overdue(source, data) {
-    return (
-      !source.last_success || Date.now() - Date.parse(source.last_success) > 3 * data.schedule_seconds * 1000
-    );
-  }
   function sideStatus(data) {
-    const ok = data.sources.every((s) => s.status === 'ok');
-    const date = data.sources
-      .map((s) => s.last_success)
-      .filter(Boolean)
-      .sort()[0];
-    const stale = data.sources.some((s) => overdue(s, data));
-    $('#side-fresh').textContent = !ok
-      ? 'Есть ошибка загрузки'
-      : stale
-        ? 'Ожидается обновление'
-        : 'Обновлено в ' + timeLabel(date) + ' МСК';
-    $('.side-status .live-dot').style.background = ok && !stale ? '' : '#c88a42';
+    const ok = data.sources.every(s => s.status === 'ok');
+    const latest = data.sources.map(s => s.last_success).filter(Boolean).sort().at(-1);
+    $('#side-fresh').textContent = ok
+      ? 'Последняя загрузка в ' + timeLabel(latest) + ' МСК'
+      : 'Есть ошибка загрузки';
+    $('.side-status .live-dot').style.background = ok ? '' : '#c88a42';
   }
   async function refresh() {
     const token = ++state.token;
@@ -215,9 +204,6 @@
     }
   }
   function renderPage() {
-    $('#content').dataset.sourceState = state.data.sources
-      .map((s) => s.status + String(overdue(s, state.data)))
-      .join();
     updatePayments = null;
     if (state.page === 'data') window.renderCatalog($('#content'), state.data, { icon, esc, api, refreshLivePayment });
     else if (state.page === 'overview') overview(state.data);
@@ -523,13 +509,12 @@
   function overview(data) {
     const sum = summarize(data);
     const failed = data.sources.filter((s) => s.status === 'error');
-    const delayed = data.sources.some((s) => overdue(s, data));
     $('#content').innerHTML =
-      (failed.length || delayed
+      (failed.length
         ? '<div class="warning-bar">' +
           icon('alert', 18) +
           '<span>' +
-          (failed.length ? 'Ошибка загрузки.' : 'Плановая загрузка задерживается.') +
+          'Ошибка загрузки.' +
           ' На экране последняя полная версия данных.</span><a href="#sources">К источникам</a></div>'
         : '') +
       '<div class="metrics">' +
@@ -700,16 +685,11 @@
     try {
       const data = await api('/api/snapshot?month=' + encodeURIComponent(state.month));
       if (token !== state.token || page !== state.page || document.querySelector('dialog[open]')) return;
-      const statusStamp = data.sources.map((s) => s.status + String(overdue(s, data))).join();
-      const elapsed = statusStamp !== ($('#content').dataset.sourceState || '');
-      $('#content').dataset.sourceState = statusStamp;
-      const changed =
-        elapsed || data.revision !== state.data.revision || data.runs[0]?.id !== state.data.runs[0]?.id;
+      const changed = data.revision !== state.data.revision || data.runs[0]?.id !== state.data.runs[0]?.id;
       sideStatus(data);
       if (changed) {
         const repaint =
           page === 'sources' ||
-          elapsed ||
           data.revision !== state.data.revision ||
           data.sources.some((s, i) => s.status !== state.data.sources[i]?.status);
         state.data = data;

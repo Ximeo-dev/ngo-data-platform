@@ -33,6 +33,37 @@ def cabinet(source_dir):
 
 
 class HttpSourceTests(unittest.TestCase):
+    def test_selected_date_and_payment_across_sources_and_months(self):
+        with (
+            isolated_database() as dsn,
+            tempfile.TemporaryDirectory() as upstream,
+            tempfile.TemporaryDirectory() as app_dir,
+            cabinet(upstream) as (url, _),
+        ):
+            store = Store(dsn, app_dir, provider_url=url)
+            day = "2028-02-29"
+            for source in ("crm", "traffic", "programs", "payments"):
+                store.sync("new", source=source, event_date=day)
+                self.assertIn("2028-02", store.snapshot()["months"])
+            february = store.snapshot("2028-02")
+            for table, count in (("payments", 3), ("expenses", 1), ("aid", 1)):
+                self.assertEqual([day] * count, [r["date"] for r in february[table]])
+            with connect(dsn) as conn:
+                for table in ("crm_events", "traffic_daily"):
+                    self.assertEqual(1, conn.execute(f"SELECT count(*) AS n FROM {table} WHERE date=%s", (day,)).fetchone()["n"])
+            target = february["payments"][1]
+            self.assertTrue(any(r["id"] == target["id"] for r in store.payment_options("refund", datetime.fromisoformat(day).date())))
+            store.sync("refund", event_date="2028-03-01", payment_id=target["id"])
+            refund, = store.snapshot("2028-03")["payments"]
+            self.assertEqual((target["id"], target["amount"]), (refund["original_id"], refund["amount"]))
+            with self.assertRaises(ValueError):
+                store.sync("refund", event_date="2028-03-02", payment_id=target["id"])
+            store.sync("pending", event_date=day)
+            candidate, = store.payment_options("correction", datetime.fromisoformat(day).date())
+            self.assertEqual(1, store.sync("correction", event_date=day, payment_id=candidate["id"])["updated"])
+            self.assertTrue(store.reconcile("2028-02")["ok"])
+            self.assertTrue(store.reconcile("2028-03")["ok"])
+
     def test_live_events_pass_through_http_into_views_and_resume_after_restart(self):
         with (
             isolated_database() as dsn,
@@ -74,12 +105,12 @@ class HttpSourceTests(unittest.TestCase):
             adapter = SourceAdapters(client_dir, provider_url=url)
             items = adapter.read("payments")
             first = next(items)
-            self.assertEqual(adapter.stage("payments", "new"), 3)
+            self.assertEqual(adapter.stage("payments", "new", event_date="2028-02-29"), 3)
             snapshot = [first, *items]
             self.assertEqual(1355, len(snapshot))
             more = list(adapter.read("payments", snapshot[-1][0]))
             self.assertEqual(3, len(more))
-            self.assertTrue(all(p["id"].startswith("RD-09-D") for _, _, p in more))
+            self.assertTrue(all(p["date"] == "2028-02-29" for _, _, p in more))
             self.assertFalse((Path(client_dir) / "payments").exists())
 
     def test_broken_second_page_rolls_back_first_then_resumes(self):

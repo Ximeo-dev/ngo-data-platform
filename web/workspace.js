@@ -350,9 +350,10 @@
   }
   const scenarioNames = {
     new: 'Новые пожертвования',
+    pending: 'Платёж в обработке',
     refund: 'Возврат платежа',
     correction: 'Исправление операции',
-    stage: 'Пакет с загрузкой по расписанию',
+    stage: 'Пакет с автоматической загрузкой',
     failure: 'Сбой соединения'
   };
   async function post(ui, url, payload) {
@@ -371,15 +372,11 @@
       initial: 'Первичная загрузка',
       manual: 'Вручную',
       schedule: 'По расписанию',
-      scheduled: 'По расписанию'
+      scheduled: 'По расписанию',
+      packet: 'Новая поставка',
+      startup: 'При запуске',
+      retry: 'Повтор после ошибки'
     };
-    const interval = data.schedule_seconds ?? 60;
-    const scheduleLabel =
-      interval === 0
-        ? 'Автозагрузка выключена.'
-        : interval === 60
-          ? 'Источники проверяются раз в минуту.'
-          : `Интервал проверки источников — ${interval} с.`;
     const runs = [...data.runs].sort(
       (a, b) =>
         String(b.started_at).localeCompare(String(a.started_at)) ||
@@ -409,10 +406,6 @@
     }
     function sourceBadge(source) {
       if (source.status === 'error') return c.badge('Ошибка загрузки', 'bad');
-      const lastSuccess = Date.parse(source.last_success);
-      if (interval > 0 && (!Number.isFinite(lastSuccess) || Date.now() - lastSuccess > 3 * interval * 1000)) {
-        return c.badge('Просрочено', 'warn');
-      }
       return c.badge('Доступен', 'good');
     }
     function sourceCard(source) {
@@ -437,7 +430,7 @@
     }
     function render() {
       container.innerHTML = `<div class="ws-sources">${data.sources.map(sourceCard).join('')}</div>
-        <div class="ws-notice">${icon('clock')}<span>${esc(scheduleLabel)} ${data.event_seconds ? `Каждые ${data.event_seconds} с платёжный кабинет и CRM создают события за текущий день.` : 'Автогенерация выключена.'} Кнопка «Добавить событие» работает с сентябрём 2026 года.</span></div>
+        <div class="ws-notice">${icon('clock')}<span>Новые поставки загружаются при поступлении. ${data.event_seconds ? `Платёжный кабинет и CRM создают учебные записи каждые ${data.event_seconds} с.` : 'Автогенерация выключена.'}</span></div>
         <section class="ws-card">
           <div class="ws-card-top"><h2>Журнал загрузок</h2>${c.button('reload', 'Обновить', 'refresh')}</div>
           <div data-ws-runs></div>
@@ -446,13 +439,15 @@
     }
     function eventDialog(source) {
       const scenarios =
-        source === 'payments' ? ['new', 'refund', 'correction', 'stage', 'failure'] : ['stage'];
-      const fields = `<p class="ws-muted">${esc(sourcesById[source]?.name || source)} · сентябрь 2026</p><label>Учебное событие${c.select(
+        source === 'payments' ? ['new', 'pending', 'refund', 'correction', 'stage', 'failure'] : ['stage'];
+      const fields = `<p class="ws-muted">${esc(sourcesById[source]?.name || source)}</p>
+        <label>Дата события<input type="date" data-field="event-date" value="${esc(data.today)}" required></label>
+        <label>Учебное событие${c.select(
         'scenario',
         'Учебное событие',
         scenarios.map((s) => [s, source !== 'payments' ? 'Новая поставка из источника' : scenarioNames[s]]),
         scenarios[0]
-      )}</label><p class="ws-muted" data-scenario-help></p>`;
+      )}</label><div data-event-payment></div><p class="ws-muted" data-scenario-help></p>`;
       state.scenario = scenarios[0];
       state.source = source;
       modal(
@@ -461,23 +456,46 @@
         fields,
         c.button('close-modal', 'Отмена') + c.button('apply-event', 'Применить', 'check', 'ws-primary')
       );
-      setHelp();
+      updateEventDialog();
     }
-    function setHelp() {
-      const help = {
-        new: 'Добавит три пожертвования и загрузит их в реестр.',
-        refund: 'Создаст возврат по проведённому платежу и пересчитает чистые поступления.',
-        correction: 'Проведёт ожидающий платёж. В журнале появится обновление существующей строки.',
-        stage:
-          'Три платежа появятся в учебном источнике. Плановая или ручная загрузка перенесёт их в реестр.',
-        failure: 'Запишет ошибку загрузки в журнал. Повторная загрузка восстановит связь.'
+    async function updateEventDialog() {
+      const dialog = container.querySelector('dialog[open]');
+      const scenario = state.scenario;
+      const dateField = dialog.querySelector('[data-field="event-date"]');
+      const day = dateField.value;
+      const help = dialog.querySelector('[data-scenario-help]');
+      const payment = dialog.querySelector('[data-event-payment]');
+      const apply = dialog.querySelector('[data-action="apply-event"]');
+      payment.replaceChildren();
+      apply.disabled = !dateField.validity.valid || !day;
+      const hints = {
+        new: 'Добавит три проведённых пожертвования за выбранную дату.',
+        pending: 'Создаст платёж со статусом «В обработке». Его можно будет провести через «Исправление операции».',
+        refund: 'Сумма возврата уменьшит чистые поступления в месяце выбранной даты.',
+        correction: 'Проведёт ожидающий платёж выбранного месяца.',
+        stage: 'Источник опубликует пакет. После загрузки он появится в журнале.',
+        failure: 'В журнале появится ошибка загрузки и затем результат повторной попытки.'
       };
-      const field = container.querySelector('[data-scenario-help]');
-      if (field)
-        field.textContent =
-          state.source === 'payments'
-            ? help[state.scenario]
-            : 'Добавит новую поставку в исходный файл. Плановая или ручная загрузка перенесёт её в PostgreSQL.';
+      help.textContent = hints[scenario];
+      if (apply.disabled || !['refund', 'correction'].includes(scenario)) return;
+      apply.disabled = true;
+      payment.textContent = 'Загружаем подходящие платежи…';
+      const current = () => dialog.open && state.scenario === scenario && dateField.value === day;
+      try {
+        const rows = await ui.api('/api/payment-options?' + new URLSearchParams({ date: day, scenario }));
+        if (!current()) return;
+        if (!rows.length) {
+          payment.textContent = scenario === 'refund'
+            ? 'К этой дате нет проведённых платежей, доступных для возврата.'
+            : 'К этой дате в выбранном месяце нет платежей в обработке.';
+          return;
+        }
+        const options = rows.map(p => [p.id, p.id + ' · ' + p.date + ' · ' + ui.money(p.amount, true)]);
+        payment.innerHTML = '<label>Исходный платёж' + c.select('payment-id', 'Исходный платёж', options, rows[0].id) + '</label>';
+        apply.disabled = false;
+      } catch (error) {
+        if (current()) payment.textContent = error.message;
+      }
     }
     async function run(source, scenario) {
       if (state.busy) return;
@@ -488,7 +506,9 @@
         const staged = scenario === 'stage';
         const result = await post(ui, staged ? '/api/stage' : '/api/sync', {
           source,
-          scenario: staged ? 'new' : scenario
+          scenario: staged ? 'new' : scenario,
+          date: container.querySelector('[data-field="event-date"]')?.value,
+          payment_id: container.querySelector('[data-field="payment-id"]')?.value
         });
         container.querySelector('dialog[open]')?.close();
         ui.notify(result.message || (staged ? 'Платёж ожидает загрузки' : 'Загрузка завершена'));
@@ -503,10 +523,8 @@
     ctx.onSync = (source) => run(source, 'normal');
     ctx.onEvent = eventDialog;
     ctx.change = (key, value) => {
-      if (key === 'scenario') {
-        state.scenario = value;
-        setHelp();
-      }
+      if (key === 'scenario') state.scenario = value;
+      if (key === 'scenario' || key === 'event-date') updateEventDialog();
     };
     ctx.action = (action) => {
       if (action === 'apply-event') return run(state.source, state.scenario);

@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from .connectors import (
     EXTRA_FIELDS,
+    _PACKET_WIDTH,
     SOURCE_KINDS,
     SOURCE_NAMES,
     validate_extra,
@@ -202,27 +203,44 @@ class Store:
         ).fetchone()
         return json_row(row)
 
-    def sync(self, scenario="normal", source="payments", trigger="manual"):
+    def sync(self, scenario="normal", source="payments", trigger="manual", *, event_date=None, payment_id=None, packet_number=None):
         if source not in SOURCE_NAMES:
             raise ValueError("Неизвестный источник.")
-        if scenario not in ("normal", "new", "refund", "correction", "failure"):
+        if scenario not in ("normal", "new", "pending", "refund", "correction", "failure"):
             raise ValueError("Неизвестный сценарий загрузки.")
-        if source != "payments" and scenario in ("refund", "correction"):
+        if source != "payments" and scenario in ("pending", "refund", "correction"):
             raise ValueError("Этот сценарий доступен только для платёжного кабинета.")
         with connect(self.dsn) as conn:
             cursor = self._lock_source(conn, source)
+            if packet_number is not None and cursor // _PACKET_WIDTH >= packet_number:
+                return None  # The manual load or an earlier notification already consumed this packet.
             if scenario != "normal":
-                self.files.stage(source, "new" if scenario == "failure" else scenario)
+                self.files.stage(source, "new" if scenario == "failure" else scenario, event_date, payment_id)
             return self._receive(conn, source, trigger, cursor, partial=scenario == "failure")
 
-    def stage(self, scenario="new", source="payments"):
-        if source not in SOURCE_NAMES or scenario not in ("new", "refund", "correction"):
+    def payment_options(self, scenario, day):
+        if scenario not in ("refund", "correction"):
+            raise ValueError("Выберите возврат или исправление операции.")
+        if scenario == "refund":
+            earliest, status = date.min, "paid"
+        else:
+            earliest, status = day.replace(day=1), "pending"
+        with connect(self.dsn) as conn:
+            return conn.execute(
+                """SELECT p.id, p.date, p.amount FROM payments p
+                   WHERE p.date BETWEEN %s AND %s AND p.status=%s AND p.kind='payment'
+                     AND NOT EXISTS (SELECT 1 FROM payments r WHERE r.original_id=p.id AND r.kind='refund')
+                   ORDER BY p.date DESC, p.time DESC, p.id DESC""", (earliest, day, status)
+            ).fetchall()
+
+    def stage(self, scenario="new", source="payments", *, event_date=None, payment_id=None):
+        if source not in SOURCE_NAMES or scenario not in ("new", "pending", "refund", "correction"):
             raise ValueError("Выберите допустимый источник и учебное событие.")
         if source != "payments" and scenario != "new":
             raise ValueError("Этот сценарий доступен только для платёжного кабинета.")
         with connect(self.dsn) as conn:
             self._lock_source(conn, source)
-            self.files.stage(source, scenario)
+            self.files.stage(source, scenario, event_date, payment_id)
             return {
                 "status": "ok",
                 "source": source,
@@ -249,7 +267,8 @@ class Store:
                 r["month"]
                 for r in conn.execute("""
                 SELECT DISTINCT to_char(date,'YYYY-MM') AS month FROM
-                    (SELECT date FROM payments UNION ALL SELECT date FROM expenses UNION ALL SELECT date FROM aid) AS periods
+                    (SELECT date FROM payments UNION ALL SELECT date FROM expenses UNION ALL SELECT date FROM aid
+                     UNION ALL SELECT date FROM crm_events UNION ALL SELECT date FROM traffic_daily) AS periods
                 ORDER BY month
             """)
             ]

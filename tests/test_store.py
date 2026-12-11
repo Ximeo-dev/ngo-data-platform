@@ -46,7 +46,7 @@ class StoreTests(unittest.TestCase):
 
     def test_staged_batch_is_published_once_even_by_two_workers(self):
         before = self.store.snapshot()
-        self.store.stage("new")
+        self.store.stage("new", event_date="2026-09-30")
         self.assertEqual(before["payments"], self.store.snapshot()["payments"])
         with ThreadPoolExecutor(2) as pool:
             loads = list(pool.map(lambda _: self.store.sync(), range(2)))
@@ -57,7 +57,7 @@ class StoreTests(unittest.TestCase):
 
     def test_failed_receiver_retains_snapshot_then_restarts_from_checkpoint(self):
         before = self.store.snapshot()
-        failed = self.store.sync("failure")
+        failed = self.store.sync("failure", event_date="2026-09-30")
         self.assertEqual("error", failed["status"])
         self.assertEqual(0, failed["inserted"])
         during = self.store.snapshot()
@@ -79,7 +79,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(before["revision"], self.store.snapshot()["revision"])
         cursor = list(self.store.files.read("payments"))[-1][0]
 
-        self.store.stage("new")
+        self.store.stage("new", event_date="2026-09-30")
         batch = list(self.store.files.read("payments", after=cursor))
         self.assertGreater(len(batch), 1)
         seq, kind, payload = batch[-1]
@@ -92,7 +92,7 @@ class StoreTests(unittest.TestCase):
     def test_refund_is_a_linked_financial_event_and_correction_preserves_history(self):
         before = self.store.snapshot()
         known = {p["id"]: p for p in before["payments"]}
-        result = self.store.sync("refund")
+        result = self.store.sync("refund", event_date="2026-09-30")
         self.assertEqual(1, result["inserted"])
         after = self.store.snapshot()
         (refund,) = [p for p in after["payments"] if p["id"] not in known]
@@ -102,7 +102,7 @@ class StoreTests(unittest.TestCase):
             (refund["kind"], refund["status"], refund["fee"], refund["amount"]),
         )
         self.assertEqual(totals(before)["net"] - refund["amount"], totals(after)["net"])
-        self.assertEqual(1, self.store.sync("correction")["updated"])
+        self.assertEqual(1, self.store.sync("correction", event_date="2026-09-30")["updated"])
         corrected = self.store.snapshot()
         (changed,) = [p for p in corrected["payments"] if p["id"] in known and p != known[p["id"]]]
         self.assertEqual("pending", known[changed["id"]]["status"])
@@ -121,9 +121,9 @@ class StoreTests(unittest.TestCase):
         baseline = {s["id"]: s for s in self.store.snapshot()["sources"]}
         self.assertEqual({"payments", "programs", "crm", "traffic"}, set(baseline))
         self.assertTrue(all(s["rows"] > 0 and s["status"] == "ok" for s in baseline.values()))
-        error = self.store.sync("failure")
+        error = self.store.sync("failure", event_date="2026-09-30")
         self.assertEqual("error", error["status"])
-        loaded = self.store.sync("new", source="traffic", trigger="schedule")
+        loaded = self.store.sync("new", event_date="2026-09-30", source="traffic", trigger="schedule")
         self.assertEqual(("ok", 1, 0), (loaded["status"], loaded["updated"], loaded["inserted"]))
         sources = {s["id"]: s for s in self.store.snapshot()["sources"]}
         self.assertEqual("error", sources["payments"]["status"])
@@ -137,7 +137,7 @@ class StoreTests(unittest.TestCase):
             (net,) = (r for r in report["rows"] if r["key"] == "net")
             self.assertEqual(totals(self.store.snapshot(month))["net"], net["published"])
         for scenario in ("new", "correction", "refund"):
-            self.store.stage(scenario)
+            self.store.stage(scenario, event_date="2026-09-30")
             pending = self.store.reconcile("2026-09")
             self.assertFalse(pending["ok"])
             self.assertTrue(self.store.reconcile("2026-08")["ok"])
@@ -146,9 +146,9 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(self.store.reconcile("2026-09")["ok"])
 
     def test_reopening_keeps_published_and_staged_changes(self):
-        self.store.sync("new")
+        self.store.sync("new", event_date="2026-09-30")
         before = self.store.snapshot()
-        self.store.stage("refund")
+        self.store.stage("refund", event_date="2026-09-30")
         reopened = Store(self.dsn, self.source_dir)
         for key in ("payments", "aid", "expenses", "previous", "revision"):
             self.assertEqual(before[key], reopened.snapshot()[key])

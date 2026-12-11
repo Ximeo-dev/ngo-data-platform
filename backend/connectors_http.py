@@ -105,8 +105,8 @@ class SourceAdapters(SourceFiles):
             if not items or page["next"] != cursor:
                 raise ValueError("Отсутствует продолжение HTTP-страницы")
 
-    def stage(self, source, scenario):
+    def stage(self, source, scenario, event_date=None, payment_id=None):
         if source not in HTTP_SOURCES or not self.provider_url:
-            return super().stage(source, scenario)
-        response = self._request(source, "events", body={"scenario": scenario})
+            return super().stage(source, scenario, event_date, payment_id)
+        response = self._request(source, "events", body={"scenario": scenario, "date": event_date, "payment_id": payment_id})
         return response["records"]

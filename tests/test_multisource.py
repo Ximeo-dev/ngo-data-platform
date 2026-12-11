@@ -98,7 +98,7 @@ class PublishedViewsTests(unittest.TestCase):
             self.assertEqual(before["net_rub"], after["net_rub"])
             self.assertEqual(0, store.sync(source="traffic")["updated"])
 
-            run = store.sync(scenario="new", source="crm")
+            run = store.sync(scenario="new", event_date="2026-09-30", source="crm")
             self.assertEqual(1, run["inserted"])
             event_result = metrics()
             self.assertEqual(after["events"] + 1, event_result["events"])
@@ -106,7 +106,7 @@ class PublishedViewsTests(unittest.TestCase):
             self.assertEqual(after["visits"], event_result["visits"])
             self.assertEqual(after["net_rub"], event_result["net_rub"])
 
-            run = store.sync(scenario="new", source="programs")
+            run = store.sync(scenario="new", event_date="2026-09-30", source="programs")
             self.assertEqual(2, run["inserted"])
             with connect(dsn) as db:
                 updated = db.execute(

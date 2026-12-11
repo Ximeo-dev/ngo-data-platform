@@ -40,7 +40,7 @@ class DeliveryTests(unittest.TestCase):
         with ZipFile(BytesIO(content)) as workbook:
             self.assertIsNone(workbook.testzip())
             self.assertIn(b"351847.55", workbook.read("xl/worksheets/sheet1.xml"))
-        self.app.store.sync("refund")
+        self.app.store.sync("refund", event_date="2026-09-30")
         second = self.app.archive("2026-09")
         self.assertEqual(second["version"], 2)
         self.assertLess(second["net"], first["net"])
