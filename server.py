@@ -97,6 +97,7 @@ class Application:
         self.accounts.initialize(self.odata_user, self.odata_password)
         self.store = Store(dsn, source_dir=source_dir)
         self.interval = interval
+        self.event_interval = int(os.getenv("EVENT_INTERVAL", "30"))
         self.stop_event = threading.Event()
         self.pg_server = "127.0.0.1:" + os.environ.get("EXCEL_PG_PORT", "55432")
         with connect(dsn) as conn:
@@ -130,12 +131,26 @@ class Application:
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
             raise ValueError("Ожидается месяц в формате ГГГГ-ММ")
         data = self.store.snapshot(month)
+        current = now()[:7]
+        if current not in data["months"]:
+            data["months"] = sorted([*data["months"], current])
         if month not in data["months"]:
             raise ValueError("За выбранный месяц нет данных")
         for source in data["sources"]:
             source.update(SOURCE_DESCRIPTIONS[source["id"]])
         data["schedule_seconds"] = self.interval
+        data["event_seconds"] = self.event_interval
         return data
+
+    def live_payment(self):
+        today = datetime.now(MOSCOW).date()
+        with connect(self.dsn) as conn:
+            row = conn.execute(
+                """SELECT id, date, time, amount FROM payments
+                   WHERE id LIKE %s AND date >= %s AND date <= %s
+                   ORDER BY id DESC LIMIT 1""", ("RD-L%", today.replace(day=1), today)
+            ).fetchone()
+        return {"month": today.isoformat()[:7], "payment": row, "event_seconds": self.event_interval}
 
     def exports(self, month):
         with connect(self.dsn) as conn:
@@ -169,7 +184,7 @@ class Application:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Ryadom/2.4"
+    server_version = "Ryadom/2.5"
 
     def __init__(self, *args, app, **kwargs):
         self.app = app
@@ -282,6 +297,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("Выберите вариант Excel")
                 return self.send_json({"login": login, "password": password})
+            if url.path == "/api/live":
+                return self.send_json(self.app.live_payment())
             if url.path == "/api/catalog":
                 return self.send_json({"tables": CATALOG, "server": self.app.pg_server,
                                        "database": "ryadom", "user": "excel_reader", "odata": feed_url})
@@ -360,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description="Платформа данных фонда «Рядом»")
     parser.add_argument("--port", type=int, default=int(os.environ.get("HTTP_PORT", "8765")))
-    parser.add_argument("--interval", type=int, default=int(os.environ.get("LOAD_INTERVAL", "60")))
+    parser.add_argument("--interval", type=int, default=int(os.environ.get("LOAD_INTERVAL", "15")))
     args = parser.parse_args()
     if args.interval < 1:
         parser.error("Интервал должен быть положительным")

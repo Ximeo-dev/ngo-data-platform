@@ -1,27 +1,30 @@
 """The importer consumes paginated upstream HTTP responses independently of its published database."""
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backend.connectors_http import SourceAdapters
-from backend.provider_service import make_server
+from backend.db import connect
+from backend.provider_service import Provider, make_server
 from backend.store import Store
 from tests.pg_case import isolated_database
 
 
 @contextmanager
 def cabinet(source_dir):
-    server = make_server(source_dir)
+    provider = Provider(source_dir)
+    server = make_server(provider)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
         yield (
             f"http://127.0.0.1:{server.server_port}",
-            server.RequestHandlerClass.keywords["provider"],
+            provider,
         )
     finally:
         server.shutdown()
@@ -30,6 +33,38 @@ def cabinet(source_dir):
 
 
 class HttpSourceTests(unittest.TestCase):
+    def test_live_events_pass_through_http_into_views_and_resume_after_restart(self):
+        with (
+            isolated_database() as dsn,
+            tempfile.TemporaryDirectory() as upstream,
+            tempfile.TemporaryDirectory() as app_dir,
+            cabinet(upstream) as (url, provider),
+        ):
+            store = Store(dsn, app_dir, provider_url=url)
+            before = store.snapshot("2026-09")["payments"]
+            stop = Mock()
+            provider.generate(stop, 0)
+            stop.wait.assert_not_called()
+            # One tick just after midnight in Moscow, the next after restarting the provider.
+            moment = datetime(2026, 12, 31, 21, 12, tzinfo=timezone.utc)
+            with patch("backend.provider_service.datetime") as clock:
+                clock.now.return_value = moment
+                for worker in (provider, Provider(upstream)):
+                    stop.wait.side_effect = [False, True]
+                    worker.generate(stop, 30)
+            self.assertEqual([], store.snapshot("2027-01")["payments"])
+            for source in ("payments", "crm"):
+                self.assertEqual(2, store.sync(source=source)["inserted"])
+                self.assertEqual(0, store.sync(source=source)["inserted"])
+            rows = store.snapshot("2027-01")["payments"]
+            self.assertEqual(["RD-L00000003", "RD-L00000002"], [p["id"] for p in rows])
+            self.assertTrue(all((p["date"], p["time"]) == ("2027-01-01", "00:12") for p in rows))
+            self.assertEqual(before, store.snapshot("2026-09")["payments"])
+            with connect(dsn) as conn:
+                events = conn.execute("SELECT event_date,registrations FROM analytics.crm_events WHERE event_id LIKE 'CRM-L%'").fetchall()
+                self.assertEqual([("2027-01-01", 1)] * 2, [(str(e["event_date"]), e["registrations"]) for e in events])
+                self.assertEqual(2, conn.execute("SELECT donations FROM analytics.monthly_finance WHERE month='2027-01-01'").fetchone()["donations"])
+
     def test_pagination_pins_head_while_new_source_records_arrive(self):
         with (
             tempfile.TemporaryDirectory() as upstream,

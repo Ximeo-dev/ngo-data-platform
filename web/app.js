@@ -49,6 +49,7 @@
   };
   const palette = ['#235c43', '#7fa17b', '#b6cb9a', '#d9ad76', '#aa9db9'];
   const state = { page: 'data', month: '2026-09', data: null, filters: {}, chart: 'total', token: 0 };
+  let updatePayments;
   let timer;
   function notify(message) {
     const toast = $('#toast');
@@ -191,14 +192,37 @@
       if (token === state.token) root.setAttribute('aria-busy', 'false');
     }
   }
+  async function refreshLivePayment() {
+    const box = $('[data-live-receipt]');
+    if (!box || box.dataset.loading) return;
+    box.dataset.loading = 'true';
+    const status = box.querySelector('[role="status"]');
+    try {
+      const { month, payment, event_seconds } = await api('/api/live');
+      if (!box.isConnected) return;
+      const line = payment
+        ? `${money(payment.amount, true)} · ${date(payment.date)}, ${payment.time.slice(0, 5)} МСК · ${payment.id}`
+        : 'Ожидаем первое пожертвование за месяц';
+      const message = event_seconds ? line : (payment ? line + '. ' : '') + 'Автогенерация выключена';
+      if (message !== status.textContent) status.textContent = message;
+      const link = box.querySelector('a');
+      link.href = '#payments?month=' + encodeURIComponent(month);
+      link.hidden = false;
+    } catch {
+      status.textContent = 'Не удалось проверить поступления';
+    } finally {
+      delete box.dataset.loading;
+    }
+  }
   function renderPage() {
     $('#content').dataset.sourceState = state.data.sources
       .map((s) => s.status + String(overdue(s, state.data)))
       .join();
-    if (state.page === 'data') window.renderCatalog($('#content'), state.data, { icon, esc, api });
+    updatePayments = null;
+    if (state.page === 'data') window.renderCatalog($('#content'), state.data, { icon, esc, api, refreshLivePayment });
     else if (state.page === 'overview') overview(state.data);
     else
-      Workspace.render(state.page, state.data, $('#content'), {
+      updatePayments = Workspace.render(state.page, state.data, $('#content'), {
         icon,
         esc,
         money,
@@ -656,14 +680,18 @@
   });
   let checking = false;
   setInterval(async () => {
+    if (!document.hidden && state.page === 'data') {
+      await refreshLivePayment();
+      return;
+    }
     if (
       checking ||
       document.hidden ||
       !state.data ||
       document.querySelector('dialog[open]') ||
-      !['overview', 'sources'].includes(state.page) ||
+      !['overview', 'sources', 'payments'].includes(state.page) ||
       $('#content').getAttribute('aria-busy') === 'true' ||
-      document.activeElement?.closest('input,select,[data-ws-runs],.plot')
+      (state.page !== 'payments' && document.activeElement?.closest('input,select,[data-ws-runs],.plot'))
     )
       return;
     checking = true;
@@ -685,7 +713,8 @@
           data.revision !== state.data.revision ||
           data.sources.some((s, i) => s.status !== state.data.sources[i]?.status);
         state.data = data;
-        if (repaint) renderPage();
+        if (repaint && page === 'payments' && updatePayments) updatePayments(data);
+        else if (repaint) renderPage();
       }
     } catch {
       $('#side-fresh').textContent = 'Нет связи с сервером';

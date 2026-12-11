@@ -101,6 +101,7 @@ class WorkingBookTests(unittest.TestCase):
                 rows = records(view)
                 if view == "campaign_performance":
                     rows[0].update(campaign_id="medicine-1", visits=visits, online_donations=41)
+                    rows.append(dict(rows[0], month=date(2027, 1, 1), visits=0, online_donations=2))
                 return rows
             return read
 

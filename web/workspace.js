@@ -153,7 +153,9 @@
       .join('');
     container.querySelector('[data-ws-payment-results]').innerHTML = rows
       ? c.table(headers, rows) + c.pager(filtered.length, state.page)
-      : c.empty('Операции не найдены', 'Измените поисковый запрос или сбросьте фильтры.');
+      : data.payments.length
+        ? c.empty('Операции не найдены', 'Измените поисковый запрос или сбросьте фильтры.')
+        : c.empty('Платежей за этот месяц пока нет', 'Загруженные операции появятся здесь автоматически.');
     const total = data.payments.length.toLocaleString('ru-RU');
     container.querySelector('[data-ws-count]').textContent =
       filtered.length === data.payments.length
@@ -183,7 +185,7 @@
       page: 1
     });
     function render() {
-      const channelOpts = unique([...data.payments.map((p) => p.channel), state.channel]);
+      const channelOpts = unique([...ctx.data.payments.map((p) => p.channel), state.channel]);
       const programOpts = unique([...data.programs.map((p) => p.name), state.program]);
       container.innerHTML = `<section class="ws-card"><div class="ws-card-top"><h2>Операции за месяц</h2><span class="ws-muted" data-ws-count></span></div><div class="ws-filter"><label class="ws-search">${icon('search')}<input type="search" data-field="q" aria-label="Поиск по коду платежа или донора" placeholder="Платёж или донор" value="${esc(state.q)}"></label>${c.select('channel', 'Канал', [['', 'Все каналы'], ...pairs(channelOpts)], state.channel)}${c.select('program', 'Программа', [['', 'Все программы'], ...pairs(programOpts)], state.program)}${c.select('status', 'Статус', [['', 'Все статусы'], ...Object.entries(statuses)], state.status)}${c.select(
         'kind',
@@ -199,6 +201,16 @@
       )}${state.day ? c.button('clear-date', ui.date(state.day), 'x') : ''}${c.button('clear-pay', 'Сбросить')}</div><div data-ws-payment-results></div></section>`;
       paymentRows(ctx);
     }
+    ctx.update = (next) => {
+      ctx.data = next;
+      state.ordered = latestFirst(next.payments);
+      const select = container.querySelector('[data-field="channel"]');
+      const existing = new Set(Array.from(select.options, opt => opt.value));
+      for (const channel of unique(next.payments.map(p => p.channel))) {
+        if (!existing.has(channel)) select.add(new Option(channel, channel));
+      }
+      paymentRows(ctx);
+    };
     ctx.input = (key, value) => {
       if (key === 'q') {
         state.q = value;
@@ -425,7 +437,7 @@
     }
     function render() {
       container.innerHTML = `<div class="ws-sources">${data.sources.map(sourceCard).join('')}</div>
-        <div class="ws-notice">${icon('clock')}<span>${esc(scheduleLabel)} Учебные события меняют данные за сентябрь 2026 года.</span></div>
+        <div class="ws-notice">${icon('clock')}<span>${esc(scheduleLabel)} ${data.event_seconds ? `Каждые ${data.event_seconds} с платёжный кабинет и CRM создают события за текущий день.` : 'Автогенерация выключена.'} Кнопка «Добавить событие» работает с сентябрём 2026 года.</span></div>
         <section class="ws-card">
           <div class="ws-card-top"><h2>Журнал загрузок</h2>${c.button('reload', 'Обновить', 'refresh')}</div>
           <div data-ws-runs></div>
@@ -666,6 +678,7 @@
     });
     const pages = { payments, programs, sources, exports: exportsPage };
     pages[page]?.(ctx);
+    return ctx.update;
   }
   window.Workspace = { render };
 })();

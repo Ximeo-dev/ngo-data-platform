@@ -164,7 +164,10 @@ window.renderCatalog = async function (root, snapshot, ui) {
       <div id="connection-detail"></div></section>
       <section class="collection-card"><div class="collection-title"><h2>Источники фонда</h2><span class="source-count">${snapshot.sources.length}</span></div>
         <ul class="source-list">${sourceNodes}</ul>
-        <a class="source-journal" href="#sources">Открыть журнал загрузок ${icon('arrow-right', 16)}</a></section>
+        <a class="source-journal" href="#sources">Открыть журнал загрузок ${icon('arrow-right', 16)}</a>
+        <div class="live-receipt" data-live-receipt><strong>Последнее учебное пожертвование</strong>
+          <span role="status">Проверяем поступления…</span>
+          <a class="source-journal" hidden>Платежи текущего месяца ${icon('arrow-right', 16)}</a></div></section>
       <section class="catalog-views"><div class="catalog-heading"><h2>Каталог таблиц</h2><span>${Object.keys(tables).length} представлений · PostgreSQL</span></div>
         <div class="catalog-split"><div class="view-list">${viewButtons}</div>
           <label class="view-picker">Таблица<select aria-label="Таблица для предпросмотра">${viewOptions}</select></label>
@@ -191,6 +194,7 @@ window.renderCatalog = async function (root, snapshot, ui) {
         preview();
       }
     });
+    ui.refreshLivePayment();
     connection();
     await preview();
   } catch (e) {

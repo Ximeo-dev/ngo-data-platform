@@ -38,21 +38,26 @@ if [ -n "$existing_db" ] && [ ! -f .env ]; then
   fi
 fi
 bin/configure
+start_services() {
+  if [ -f images.tar.gz ]; then set -- --pull never; fi
+  docker compose up -d --wait --no-build "$@"
+}
 if [ -f images.tar.gz ]; then
   wanted=$(cat images.id)
-  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.4 ryadom-postgres:16.16 2>/dev/null || true)
+  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.5 ryadom-postgres:16.16 2>/dev/null || true)
   if [ "$installed" != "$wanted" ]; then
     docker load -i images.tar.gz
   fi
   export RYADOM_DB_IMAGE=ryadom-postgres:16.16
-  docker compose up -d --wait --no-build --pull never
 else
   docker compose build app
-  docker compose up -d --wait --no-build
 fi
 if [ -f var/platform.sqlite3 ]; then
+  # Reserve the original packet numbers until the legacy import has completed.
+  RYADOM_EVENT_INTERVAL=0 start_services
   docker compose run --rm --no-deps -T -v "$PWD/var:/legacy:ro" app python deploy/import_legacy.py /legacy/platform.sqlite3
 fi
+start_services
 app=$(docker compose ps -q app)
 port=$(docker port "$app" | awk -F: '/127.0.0.1/ {print $NF; exit}')
 url="http://127.0.0.1:$port/"

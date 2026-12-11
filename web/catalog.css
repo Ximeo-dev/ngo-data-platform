@@ -121,6 +121,11 @@
 .source-dot.error { background: #b45c3d; }
 .source-journal { display: inline-flex; gap: 10px; align-items: center; font-size: 12px; font-weight: 650; color: var(--dark); padding: 12px 0 4px; }
 .source-journal:hover { text-decoration: underline; }
+.live-receipt { border-left: 2px solid #7fa17b; margin-top: 16px; padding-left: 13px; display: grid; gap: 4px; }
+.live-receipt strong { font-size: 13px; }
+.live-receipt [role="status"] { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.live-receipt a { justify-self: start; padding: 3px 0; }
+.live-receipt a[hidden] { display: none; }
 .catalog-views { grid-area: catalog; }
 .catalog-heading { padding: 0 0 12px; border-bottom: 2px solid #324c3c; }
 .catalog-split { display: grid; grid-template-columns: minmax(158px, 20%) minmax(0, 1fr); border-bottom: 1px solid var(--line); }

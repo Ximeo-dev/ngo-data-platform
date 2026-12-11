@@ -168,7 +168,9 @@ def _working_sheet(sheet, campaigns, mode, endpoint):
     table_name = "campaign_performance" if mode == "mac" else "FundCampaigns"
     def write(addr, val, formula=None):
         _write(sheet.find(f".//{X}c[@r='{addr}']"), val, formula)
-    latest = max((str(r["month"])[:10] for r in campaigns), default="2026-09-01")
+    # The sample calculates donations per 100 visits. Traffic can arrive later than payments.
+    with_visits = [r for r in campaigns if r["visits"] > 0]
+    latest = max((str(r["month"])[:10] for r in (with_visits or campaigns)), default="2026-09-01")
     selected = sorted((r for r in campaigns if str(r["month"])[:10] == latest),
                       key=lambda r: (-r["visits"], r["campaign_id"]))
     campaign_ids = [r["campaign_id"] for r in selected]

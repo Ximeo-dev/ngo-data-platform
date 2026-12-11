@@ -1,8 +1,10 @@
 """Internal HTTP simulation of the payment portal and CRM; contains only synthetic data."""
 
+from datetime import datetime, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import os
 import threading
 from urllib.parse import parse_qs, urlsplit
@@ -21,6 +23,16 @@ class Provider:
         with self.locks[source]:
             count = self.files.stage(source, scenario)
         return {"source": source, "records": count}
+
+    def generate(self, stop, interval):
+        while interval and not stop.wait(interval):
+            moment = datetime.now(timezone.utc)
+            for source in HTTP_SOURCES:
+                try:
+                    with self.locks[source]:
+                        self.files.stage_live(source, moment)
+                except (OSError, ValueError):
+                    logging.exception("Не удалось создать событие источника %s", source)
 
     def changes(self, source, after, until, limit):
         if (
@@ -126,17 +138,23 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(root, host="127.0.0.1", port=0):
-    return ThreadingHTTPServer((host, port), partial(Handler, provider=Provider(root)))
+def make_server(provider, host="127.0.0.1", port=0):
+    return ThreadingHTTPServer((host, port), partial(Handler, provider=provider))
 
 
 if __name__ == "__main__":
-    server = make_server(
-        os.getenv("SOURCE_DIR", "var/sources"),
-        "0.0.0.0",
-        int(os.getenv("PROVIDER_PORT", "8090")),
-    )
+    interval = int(os.getenv("EVENT_INTERVAL", "30"))
+    if interval < 0:
+        raise SystemExit("Интервал генерации должен быть равен нулю или больше")
+    root = os.getenv("SOURCE_DIR", "var/sources")
+    provider = Provider(root)
+    server = make_server(provider, "0.0.0.0", int(os.getenv("PROVIDER_PORT", "8090")))
+    stop = threading.Event()
+    worker = threading.Thread(target=provider.generate, args=(stop, interval), daemon=True)
+    worker.start()
     try:
         server.serve_forever()
     finally:
+        stop.set()
         server.server_close()
+        worker.join(timeout=5)

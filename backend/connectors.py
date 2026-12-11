@@ -505,15 +505,40 @@ class SourceFiles:
             "В учебном кабинете закончились подходящие операции за сентябрь"
         )
 
+    def _next_number(self, source):
+        packets = self._packets(source)
+        if not packets:
+            raise ValueError("Отсутствует исходная поставка")
+        return int(packets[-1].stem) + 1
+
+    def stage_live(self, source, moment):
+        moment = moment.astimezone(_MOSCOW)
+        day = moment.date().isoformat()
+        number = self._next_number(source)
+        rng = random.Random(f"{source}:{day}:{number}")
+        if source == "payments":
+            record = payment_record(rng, moment.month, moment.day, number, status="paid")
+            record.update(id=f"RD-L{number:08}", date=day, time=moment.strftime("%H:%M"))
+            kind = "payments"
+        elif source == "crm":
+            kind = "crm_events"
+            record = {
+                "id": f"CRM-L{number:08}",
+                "date": day,
+                "campaign_id": rng.choice(_CRM_CAMPAIGNS)["id"],
+                "event_type": "Регистрация на мероприятие",
+                "registrations": 1,
+            }
+        else:
+            raise ValueError("Источник не поддерживает поток событий")
+        self._write(source, number, [(kind, record)])
+
     def stage(self, source, scenario):
         if scenario not in ("new", "correction", "refund") or (
             source != "payments" and scenario != "new"
         ):
             raise ValueError("Выберите допустимое событие источника")
-        packets = self._packets(source)
-        if not packets:
-            raise ValueError("Отсутствует исходная поставка")
-        number = int(packets[-1].stem) + 1
+        number = self._next_number(source)
         if source == "payments":
             changes = list(self._payment_changes(scenario))
         elif source == "programs":

@@ -19,11 +19,12 @@ services:
       retries: 30
     restart: unless-stopped
   providers:
-    image: ryadom-platform:2.4
+    image: ryadom-platform:2.5
     pull_policy: never
     command: ["python", "-m", "backend.provider_service"]
     environment:
       SOURCE_DIR: /sources
+      EVENT_INTERVAL: ${RYADOM_EVENT_INTERVAL:-30}
       PROVIDER_PORT: "8090"
     volumes:
       - sourcefiles:/sources
@@ -35,7 +36,7 @@ services:
     restart: unless-stopped
   app:
     build: .
-    image: ryadom-platform:2.4
+    image: ryadom-platform:2.5
     pull_policy: never
     environment:
       PGHOST: db
@@ -52,7 +53,8 @@ services:
       HTTP_BIND: 0.0.0.0
       HTTP_PORT: ${RYADOM_WEB_PORT:-8765}
       EXCEL_PG_PORT: ${RYADOM_PG_PORT:-55432}
-      LOAD_INTERVAL: ${RYADOM_LOAD_INTERVAL:-60}
+      EVENT_INTERVAL: ${RYADOM_EVENT_INTERVAL:-30}
+      LOAD_INTERVAL: ${RYADOM_LOAD_INTERVAL:-15}
     ports:
       - "127.0.0.1:${RYADOM_WEB_PORT:-8765}:${RYADOM_WEB_PORT:-8765}"
     volumes:
@@ -87,7 +89,7 @@ services:
     restart: unless-stopped
   tests:
     profiles: [test]
-    image: ryadom-platform:2.4
+    image: ryadom-platform:2.5
     pull_policy: never
     environment:
       TEST_DATABASE_URL: host=db dbname=postgres user=postgres

@@ -1,5 +1,6 @@
 """Cross-layer checks for financial exports and saved versions."""
 import csv
+from datetime import datetime
 from io import BytesIO, StringIO
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from zipfile import ZipFile
 
 from backend.db import connect
 from backend.reports import archive_download
-from server import Application, payment_csv
+from server import Application, MOSCOW, payment_csv
 from tests.pg_case import isolated_database
 
 
@@ -55,3 +56,13 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(len(report["payments"]), len(rows))
         net = sum(int(r["К зачислению, ₽"].replace(",", "")) for r in rows)
         self.assertEqual(35184755, net)
+
+    def test_latest_receipt_shows_only_committed_payments_for_current_month(self):
+        moment = datetime.now(MOSCOW)
+        self.assertIsNone(self.app.live_payment()["payment"])
+        self.app.store.files.stage_live("payments", moment)
+        self.assertIsNone(self.app.live_payment()["payment"])
+        self.app.store.sync(source="payments")
+        live = self.app.live_payment()
+        self.assertEqual(moment.strftime("%Y-%m"), live["month"])
+        self.assertEqual("RD-L00000002", live["payment"]["id"])
