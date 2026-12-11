@@ -1,0 +1,16 @@
+*
+!requirements.txt
+!backend
+!backend/**
+!web
+!web/**
+!excel
+!excel/**
+!tests
+!tests/**
+!server.py
+!deploy
+!deploy/import_legacy.py
+**/__pycache__
+**/*.pyc
+**/.DS_Store

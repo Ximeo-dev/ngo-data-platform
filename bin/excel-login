@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+test -f .env || { echo "Сначала запустите платформу."; exit 1; }
+case "${1:-}" in
+  "")
+    grep -q '^ODATA_PASSWORD=.' .env || { echo "Запустите обновлённую платформу для создания учётной записи."; exit 1; }
+    echo "Первоначальные данные для Excel → OData → Базовый"
+    sed -n 's/^ODATA_USER=/Логин: /p;s/^ODATA_PASSWORD=/Пароль: /p' .env
+    echo "Если пароль уже меняли, используйте новый пароль."
+    ;;
+  --postgres)
+    echo "База: ryadom"
+    echo "Имя пользователя: excel_reader"
+    sed -n 's/^EXCEL_READER_PASSWORD=/Пароль: /p' .env
+    ;;
+  *) echo "Использование: bin/excel-login [--postgres]" >&2; exit 2 ;;
+esac

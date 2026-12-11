@@ -1,0 +1,26 @@
+#!/bin/sh
+# Restore into fresh project volumes, keeping the live presentation available.
+set -eu
+cd "$(dirname "$0")/.."
+case "${1:-}" in ''|*/*|.*) echo 'Укажите имя каталога из var/pg-backups'; exit 2 ;; esac
+src="$PWD/var/pg-backups/$1"
+test -f "$src/database.dump" && test -f "$src/sources.tar.gz" || { echo 'Нужны database.dump и sources.tar.gz'; exit 1; }
+name="ryadom-recovery-$(date +%Y%m%d%H%M%S)-$$"
+export RYADOM_WEB_PORT="${RECOVERY_WEB_PORT:-8766}" RYADOM_PG_PORT="${RECOVERY_PG_PORT:-55433}"
+if [ -f images.tar.gz ]; then export RYADOM_DB_IMAGE=ryadom-postgres:16.16; fi
+dc() { docker compose -p "$name" "$@"; }
+bin/configure
+dc up -d --wait db
+dc exec -T db sh -ec '
+  folder=$(mktemp -d)
+  cleanup() { rm -rf "$folder"; }
+  trap cleanup EXIT
+  cat > "$folder/db.dump"
+  pg_restore -l "$folder/db.dump" | sed -E "/ SCHEMA - (analytics|public) /d" > "$folder/objects"
+  PGPASSWORD="$APP_DB_PASSWORD" pg_restore -h 127.0.0.1 -U ryadom_app -d ryadom \
+    --exit-on-error --single-transaction --no-owner --no-acl -L "$folder/objects" "$folder/db.dump"
+' < "$src/database.dump"
+dc run --no-deps --rm -T -v "$src:/restore:ro" app python -c "import tarfile; t=tarfile.open('/restore/sources.tar.gz'); t.extractall('/sources',filter='data'); t.close()"
+dc up --no-build -d --wait app
+echo "Восстановленная копия: http://127.0.0.1:$RYADOM_WEB_PORT/ · проект $name"
+echo "Остановить копию: docker compose -p $name stop"

@@ -1,0 +1,101 @@
+name: ryadom
+services:
+  db:
+    image: ${RYADOM_DB_IMAGE:-postgres:16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8}
+    environment:
+      POSTGRES_DB: ryadom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run bin/configure first}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run bin/configure first}
+      EXCEL_READER_PASSWORD: ${EXCEL_READER_PASSWORD:?Run bin/configure first}
+    ports:
+      - "127.0.0.1:${RYADOM_PG_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/10-access.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ryadom"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  providers:
+    image: ryadom-platform:2.4
+    pull_policy: never
+    command: ["python", "-m", "backend.provider_service"]
+    environment:
+      SOURCE_DIR: /sources
+      PROVIDER_PORT: "8090"
+    volumes:
+      - sourcefiles:/sources
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=3).read()"]
+      interval: 3s
+      timeout: 4s
+      retries: 25
+    restart: unless-stopped
+  app:
+    build: .
+    image: ryadom-platform:2.4
+    pull_policy: never
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ryadom
+      PGUSER: ryadom_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+      SOURCE_DIR: /sources
+      PROVIDER_URL: http://providers:8090
+      EXCEL_READER_PASSWORD: ${EXCEL_READER_PASSWORD:?Run bin/configure first}
+      ODATA_USER: ${ODATA_USER:?Run bin/configure first}
+      ODATA_PASSWORD: ${ODATA_PASSWORD:?Run bin/configure first}
+      RYADOM_PUBLIC_ORIGIN: ${RYADOM_PUBLIC_ORIGIN:-}
+      HTTP_BIND: 0.0.0.0
+      HTTP_PORT: ${RYADOM_WEB_PORT:-8765}
+      EXCEL_PG_PORT: ${RYADOM_PG_PORT:-55432}
+      LOAD_INTERVAL: ${RYADOM_LOAD_INTERVAL:-60}
+    ports:
+      - "127.0.0.1:${RYADOM_WEB_PORT:-8765}:${RYADOM_WEB_PORT:-8765}"
+    volumes:
+      - sourcefiles:/sources
+    depends_on:
+      db:
+        condition: service_healthy
+      providers:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['HTTP_PORT']+'/api/health',timeout=4).read()"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+  backup:
+    image: ${RYADOM_DB_IMAGE:-postgres:16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8}
+    environment:
+      PGHOST: db
+      PGDATABASE: ryadom
+      PGUSER: ryadom_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+      TZ: Europe/Moscow
+    volumes:
+      - sourcefiles:/sources:ro
+      - ./var/pg-backups:/backups
+      - ./deploy/backup.sh:/opt/backup.sh:ro
+    command: ["sh", "/opt/backup.sh", "schedule"]
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+  tests:
+    profiles: [test]
+    image: ryadom-platform:2.4
+    pull_policy: never
+    environment:
+      TEST_DATABASE_URL: host=db dbname=postgres user=postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    command: ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+  sourcefiles:

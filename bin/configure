@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+# Serialize first launch and the upgrade of an existing PostgreSQL installation.
+attempts=0
+until mkdir .env.lock 2>/dev/null; do
+  attempts=$((attempts+1))
+  [ "$attempts" -le 15 ] || { echo "Не удалось получить блокировку .env.lock для настройки платформы." >&2; exit 1; }
+  sleep 1
+done
+config=
+cleanup() {
+  [ -z "$config" ] || rm -f "$config"
+  rmdir .env.lock
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+config=$(mktemp .env.XXXXXX)
+if [ -f .env ]; then
+  cat .env > "$config"
+  # Preserve an existing final line even when it has no newline.
+  if [ -s "$config" ] && [ -n "$(tail -c 1 "$config")" ]; then
+    printf '\n' >> "$config"
+  fi
+fi
+for key in POSTGRES_PASSWORD APP_DB_PASSWORD EXCEL_READER_PASSWORD ODATA_USER ODATA_PASSWORD; do
+  if grep -q "^${key}=" "$config"; then continue; fi
+  if [ -f .env ]; then
+    case "$key" in
+      POSTGRES_PASSWORD|APP_DB_PASSWORD|EXCEL_READER_PASSWORD)
+        echo "Восстановите $key в текущем файле .env для доступа к существующей базе." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  if [ "$key" = ODATA_USER ]; then
+    value=demo
+  else
+    value=$(openssl rand -hex 18)
+  fi
+  printf '%s=%s\n' "$key" "$value" >> "$config"
+done
+if [ ! -f .env ] || ! cmp -s .env "$config"; then mv -f "$config" .env; fi
+chmod 600 .env

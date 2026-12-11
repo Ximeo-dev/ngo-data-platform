@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#174d3c" />
+    <title>Данные для Excel · Рядом</title>
+    <link rel="icon" href="/brand.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/workspace.css" />
+    <script defer src="/icons.js"></script>
+    <link rel="stylesheet" href="/catalog.css" />
+    <script defer src="/catalog.js"></script>
+    <script defer src="/workspace.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skiplink" href="#main">К содержимому</a>
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#data" aria-label="Рядом, данные для Excel"
+        ><img src="/brand.svg" alt="" width="42" height="42" /><span
+          >Рядом<small>Платформа данных</small></span
+        ></a
+      >
+      <div class="nav-group">
+        <div class="nav-label">Рабочее пространство</div>
+        <nav id="nav-main" aria-label="Рабочее пространство"></nav>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">Управление</div>
+        <nav id="nav-tools" aria-label="Управление"></nav>
+      </div>
+      <div class="side-spacer"></div>
+      <a class="side-status" href="#sources"
+        ><span class="side-status-icon" data-icon="database"></span
+        ><span><b>PostgreSQL</b><small id="side-fresh">Подключение…</small></span
+        ><i class="live-dot"></i
+      ></a>
+      <div class="side-footer">
+        <span class="foundation-seal" data-icon="heart"></span>
+        <div><b>Фонд «Рядом»</b><span>Демоорганизация</span></div>
+      </div>
+    </aside>
+    <div class="mobile-backdrop" id="backdrop"></div>
+    <div class="main-shell">
+      <header class="topbar">
+        <button class="mobile-menu icon-btn" id="menu-button" aria-label="Открыть меню" aria-expanded="false">
+          <span data-icon="menu"></span></button
+        ><span class="breadcrumb"
+          ><span class="breadcrumb-parent">Платформа данных</span> <span data-icon="chevron-right"></span> <b id="crumb">Обзор</b></span
+        >
+        <div class="top-status"><span class="live-dot"></span> Синтетические данные</div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div class="page-head">
+          <div class="head-text">
+            <div id="section-label" class="section-label"></div>
+            <h1 id="page-title">Данные для Excel</h1>
+            <p id="page-desc">Таблицы и витрины для самостоятельных расчётов</p>
+          </div>
+          <div class="head-actions" id="head-actions"></div>
+        </div>
+        <div id="content" aria-busy="true"><div class="loading">Загружаем данные фонда…</div></div>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <dialog id="reconcile" aria-labelledby="reconcile-title">
+      <div class="reconcile-head">
+        <div>
+          <div class="section-label">Контроль данных</div>
+          <h2 id="reconcile-title">Сверка месяца</h2>
+        </div>
+        <button id="close-dialog" class="icon-btn" aria-label="Закрыть"><span data-icon="x"></span></button>
+      </div>
+      <div id="reconcile-body"></div>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,63 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if ! docker info >/dev/null 2>&1; then
+  if [ "$(uname)" = Darwin ]; then
+    open -a Docker
+    echo "Ожидаем запуска Docker Desktop…"
+    attempts=0
+    until docker info >/dev/null 2>&1; do
+      attempts=$((attempts+1))
+      [ "$attempts" -le 90 ] || { echo "Запустите Docker Desktop и повторите запуск."; exit 1; }
+      sleep 2
+    done
+  else
+    echo "Запустите Docker Engine и повторите запуск."
+    exit 1
+  fi
+fi
+# A second unpacked copy on the same laptop must not replace the first installation's credentials.
+project=${COMPOSE_PROJECT_NAME:-ryadom}
+existing_db=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=db" | head -1)
+if [ -n "$existing_db" ] && [ ! -f .env ]; then
+  installed=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$existing_db")
+  if [ ! -f "$installed/.env" ]; then
+    echo "Восстановите файл .env существующей установки в текущей папке перед запуском."
+    exit 1
+  fi
+  if [ "$installed" != "$PWD" ]; then
+    # Keep the existing database credentials when upgrading from a new folder.
+    (
+      umask 077
+      saved=$(mktemp .env.XXXXXX)
+      trap 'rm -f "$saved"' EXIT
+      cat "$installed/.env" > "$saved"
+      ln "$saved" .env 2>/dev/null || test -f .env
+    )
+    echo "Подключаем существующую базу платформы из $installed"
+  fi
+fi
+bin/configure
+if [ -f images.tar.gz ]; then
+  wanted=$(cat images.id)
+  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.4 ryadom-postgres:16.16 2>/dev/null || true)
+  if [ "$installed" != "$wanted" ]; then
+    docker load -i images.tar.gz
+  fi
+  export RYADOM_DB_IMAGE=ryadom-postgres:16.16
+  docker compose up -d --wait --no-build --pull never
+else
+  docker compose build app
+  docker compose up -d --wait --no-build
+fi
+if [ -f var/platform.sqlite3 ]; then
+  docker compose run --rm --no-deps -T -v "$PWD/var:/legacy:ro" app python deploy/import_legacy.py /legacy/platform.sqlite3
+fi
+app=$(docker compose ps -q app)
+port=$(docker port "$app" | awk -F: '/127.0.0.1/ {print $NF; exit}')
+url="http://127.0.0.1:$port/"
+echo "Фонд «Рядом»: $url"
+echo "Реквизиты для Excel находятся на платформе в разделе «Данные для Excel → Как подключиться»."
+if [ "${1:-}" = "--open" ]; then
+  case "$(uname)" in Darwin) open "$url";; Linux) xdg-open "$url";; esac
+fi
