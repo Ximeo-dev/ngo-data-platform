@@ -48,7 +48,10 @@
     exports: ['Архив отчётов', 'Архив отчётов', 'Месячные отчёты и их сохранённые версии', 'folder']
   };
   const palette = ['#235c43', '#7fa17b', '#b6cb9a', '#d9ad76', '#aa9db9'];
-  const state = { page: 'data', month: '2026-09', data: null, filters: {}, chart: 'total', token: 0 };
+  const currentMonth = () => new Intl.DateTimeFormat('sv-SE', {
+    year: 'numeric', month: '2-digit', timeZone: 'Europe/Moscow'
+  }).format(new Date());
+  const state = { page: 'data', month: currentMonth(), data: null, filters: {}, chart: 'total', token: 0 };
   let updatePayments;
   let timer;
   function notify(message) {
@@ -175,7 +178,7 @@
       root.innerHTML =
         '<section class="load-error"><h2>Не удалось открыть данные</h2><p>' +
         esc(e.message) +
-        '</p><button class="outline-btn" id="retry">Повторить</button> <a class="text-btn" href="#overview?month=2026-09">К сентябрю 2026</a></section>';
+        '</p><button class="outline-btn" id="retry">Повторить</button> <a class="text-btn" href="#overview?month=' + currentMonth() + '">К текущему месяцу</a></section>';
       $('#retry').onclick = refresh;
     } finally {
       if (token === state.token) root.setAttribute('aria-busy', 'false');

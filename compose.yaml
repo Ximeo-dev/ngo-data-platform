@@ -19,12 +19,13 @@ services:
       retries: 30
     restart: unless-stopped
   providers:
-    image: ryadom-platform:2.6
+    image: ryadom-platform:2.7
     pull_policy: never
     command: ["python", "-m", "backend.provider_service"]
     environment:
       SOURCE_DIR: /sources
       EVENT_INTERVAL: ${RYADOM_EVENT_INTERVAL:-30}
+      DEFER_CALENDAR: ${RYADOM_DEFER_CALENDAR:-0}
       PROVIDER_PORT: "8090"
     volumes:
       - sourcefiles:/sources
@@ -36,7 +37,7 @@ services:
     restart: unless-stopped
   app:
     build: .
-    image: ryadom-platform:2.6
+    image: ryadom-platform:2.7
     pull_policy: never
     environment:
       PGHOST: db
@@ -89,7 +90,7 @@ services:
     restart: unless-stopped
   tests:
     profiles: [test]
-    image: ryadom-platform:2.6
+    image: ryadom-platform:2.7
     pull_policy: never
     environment:
       TEST_DATABASE_URL: host=db dbname=postgres user=postgres

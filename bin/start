@@ -44,7 +44,7 @@ start_services() {
 }
 if [ -f images.tar.gz ]; then
   wanted=$(cat images.id)
-  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.6 ryadom-postgres:16.16 2>/dev/null || true)
+  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.7 ryadom-postgres:16.16 2>/dev/null || true)
   if [ "$installed" != "$wanted" ]; then
     docker load -i images.tar.gz
   fi
@@ -54,7 +54,7 @@ else
 fi
 if [ -f var/platform.sqlite3 ]; then
   # Reserve the original packet numbers until the legacy import has completed.
-  RYADOM_EVENT_INTERVAL=0 start_services
+  RYADOM_EVENT_INTERVAL=0 RYADOM_DEFER_CALENDAR=1 start_services
   docker compose run --rm --no-deps -T -v "$PWD/var:/legacy:ro" app python deploy/import_legacy.py /legacy/platform.sqlite3
 fi
 start_services

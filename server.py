@@ -176,7 +176,7 @@ class Application:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Ryadom/2.6"
+    server_version = "Ryadom/2.7"
 
     def __init__(self, *args, app, **kwargs):
         self.app = app
@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"app": "ryadom", "status": "unavailable"}, 503)
                 return self.send_json({"app": "ryadom", "status": "ok"})
             query = parse_qs(url.query)
-            month = query.get("month", ["2026-09"])[0]
+            month = query.get("month", [now()[:7]])[0]
             feed_url = (self.app.public_origin or origin) + "/odata/"
             if url.path == "/odata" or url.path.startswith("/odata/"):
                 if not self.app.accounts.verify(self.headers.get("Authorization")):

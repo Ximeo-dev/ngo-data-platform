@@ -5,7 +5,9 @@ the packet number and row number. Replaying a packet yields identical IDs and va
 The source directories are mounted separately from the PostgreSQL data directory.
 """
 
+from contextlib import contextmanager
 import csv
+import fcntl
 import json
 import os
 import random
@@ -15,6 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
+from .calendar_history import calendar_batches
 from .connectors_catalog import SOURCE_NAMES
 from .seed import (
     CAMPAIGNS,
@@ -497,7 +500,43 @@ class SourceFiles:
             raise ValueError("Отсутствует исходная поставка")
         return int(packets[-1].stem) + 1
 
+    @contextmanager
+    def _writer(self, source):
+        # Both Docker services publish into this volume. Lock allocation and publication together.
+        if source not in SOURCE_KINDS:
+            raise ValueError("Неизвестный источник")
+        fd = os.open(self.root / source, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+    def fill_calendar(self, source, through, after=None):
+        through = through.astimezone(_MOSCOW)
+        batches = list(calendar_batches(source, through, after))
+        if not batches:
+            return 0
+        with self._writer(source):
+            wanted = {(kind, row["id"]) for batch in batches for kind, row in batch}
+            # Input packets are the durable ledger, including any previous partial run and user corrections.
+            for _, kind, row in self.read(source):
+                wanted.discard((kind, row["id"]))
+            number = self._next_number(source)
+            added = 0
+            for batch in batches:
+                missing = [(kind, row) for kind, row in batch if (kind, row["id"]) in wanted]
+                if missing:
+                    self._write(source, number, missing)
+                    added += len(missing)
+                    number += 1
+            return added
+
     def stage_live(self, source, moment):
+        with self._writer(source):
+            self._stage_live(source, moment)
+
+    def _stage_live(self, source, moment):
         moment = moment.astimezone(_MOSCOW)
         day = moment.date().isoformat()
         number = self._next_number(source)
@@ -520,6 +559,10 @@ class SourceFiles:
         self._write(source, number, [(kind, record)])
 
     def stage(self, source, scenario, event_date=None, payment_id=None):
+        with self._writer(source):
+            return self._stage(source, scenario, event_date, payment_id)
+
+    def _stage(self, source, scenario, event_date, payment_id):
         if scenario not in ("new", "pending", "correction", "refund") or (
             source != "payments" and scenario != "new"
         ):

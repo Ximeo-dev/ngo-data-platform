@@ -1,6 +1,6 @@
 """Internal HTTP simulation of the payment portal and CRM; contains only synthetic data."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -9,7 +9,7 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from .connectors import SourceFiles, crm_entries, _PACKET_WIDTH
+from .connectors import SourceFiles, SOURCE_KINDS, crm_entries, _MOSCOW, _PACKET_WIDTH
 from .connectors_http import HTTP_SOURCES, PAGE_SIZE
 
 
@@ -17,11 +17,9 @@ class Provider:
     def __init__(self, root):
         self.files = SourceFiles(root)
         self.files.ensure_seeded()
-        self.locks = {s: threading.Lock() for s in HTTP_SOURCES}
 
     def events(self, source, scenario, event_date=None, payment_id=None):
-        with self.locks[source]:
-            count = self.files.stage(source, scenario, event_date, payment_id)
+        count = self.files.stage(source, scenario, event_date, payment_id)
         return {"source": source, "records": count}
 
     def generate(self, stop, interval):
@@ -29,10 +27,28 @@ class Provider:
             moment = datetime.now(timezone.utc)
             for source in HTTP_SOURCES:
                 try:
-                    with self.locks[source]:
-                        self.files.stage_live(source, moment)
+                    self.files.stage_live(source, moment)
                 except (OSError, ValueError):
                     logging.exception("Не удалось создать событие источника %s", source)
+
+    def maintain_calendar(self, stop, follow):
+        covered = {}
+        while not stop.is_set():
+            now = datetime.now(_MOSCOW)
+            failed = False
+            for source in SOURCE_KINDS:
+                try:
+                    self.files.fill_calendar(source, now, after=covered.get(source))
+                    covered[source] = now
+                except (OSError, ValueError):
+                    failed = True
+                    logging.exception("Не удалось дополнить историю источника %s", source)
+            if not follow and not failed:
+                return
+            next_hour = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            delay = max(0, (next_hour - datetime.now(_MOSCOW)).total_seconds())
+            if stop.wait(min(delay, 30) if failed else delay):
+                return
 
     def changes(self, source, after, until, limit):
         if (
@@ -152,6 +168,9 @@ if __name__ == "__main__":
     stop = threading.Event()
     worker = threading.Thread(target=provider.generate, args=(stop, interval), daemon=True)
     worker.start()
+    if os.getenv("DEFER_CALENDAR") != "1":
+        calendar_worker = threading.Thread(target=provider.maintain_calendar, args=(stop, interval > 0), daemon=True)
+        calendar_worker.start()
     try:
         server.serve_forever()
     finally:
