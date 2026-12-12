@@ -79,6 +79,19 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(6, self.store.sync(trigger="retry")["inserted"])
         self.assertIsNone(self.store.sync(trigger="packet", packet_number=3))
 
+    def test_refund_cannot_predate_or_outlive_its_paid_charge(self):
+        self.store.sync("new", event_date="2026-10-04")
+        original = list(self.store.files.read("payments"))[-1][2]
+        self.store.sync("refund", event_date="2026-10-05", payment_id=original["id"])
+        refund = list(self.store.files.read("payments"))[-1][2]
+        for invalid in (dict(refund, date="2026-10-03"), dict(original, status="failed"),
+                        dict(original, amount=original["amount"] + 1)):
+            with self.subTest(id=invalid["id"]), patch.object(
+                self.store.files, "read", return_value=[(400001, "payments", invalid)]
+            ):
+                self.assertEqual("error", self.store.sync()["status"])
+        self.assertEqual("ok", self.store.sync()["status"])
+
     def test_redelivered_record_is_ignored_and_invalid_page_is_atomic(self):
         before = self.store.snapshot()
         all_events = list(self.store.files.read("payments"))

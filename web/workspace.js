@@ -121,7 +121,7 @@
         'Исходный платёж',
         related
           ? `<button type="button" class="ws-link" data-ws-pay="${esc(p.original_id)}">${esc(p.original_id)}</button>`
-          : esc(p.original_id)
+          : `<a class="ws-link" href="#payments?${new URLSearchParams({ month: p.original_date.slice(0, 7), id: p.original_id })}">${esc(p.original_id)} · ${esc(date(p.original_date))}</a>`
       ]);
     modal(ctx, `Операция ${p.id}`, entries(ctx, info), c.button('close-modal', 'Закрыть'));
   }

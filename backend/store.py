@@ -88,11 +88,13 @@ def _validate_record(conn, source, kind, payload):
             raise ValueError("Признак регулярного платежа должен быть логическим.")
         if payload["kind"] == "refund":
             original = conn.execute(
-                "SELECT amount FROM payments WHERE id=%s AND kind='payment' AND status='paid'",
+                "SELECT amount,date FROM payments WHERE id=%s AND kind='payment' AND status='paid'",
                 (payload["original_id"],),
             ).fetchone()
             if original is None or original["amount"] != payload["amount"] or payload["status"] != "paid":
                 raise ValueError("Возврат должен быть связан с успешным платежом на ту же сумму.")
+            if event_date < original["date"]:
+                raise ValueError("Дата возврата не может быть раньше даты платежа.")
 
 
 def _publish(conn, source, seq, kind, payload, run_id, stamp):
@@ -106,6 +108,16 @@ def _publish(conn, source, seq, kind, payload, run_id, stamp):
     ).fetchone()
     if existing and (existing["provider_seq"] >= seq or existing["payload"] == payload):
         return None
+    if existing and kind == "payments":
+        prior = existing["payload"]
+        if (payload["kind"], payload["original_id"]) != (prior["kind"], prior["original_id"]):
+            raise ValueError("Нельзя менять тип операции или привязку возврата.")
+        refund = conn.execute(
+            "SELECT amount,date FROM payments WHERE original_id=%s AND kind='refund'", (payload["id"],)
+        ).fetchone()
+        if refund and (payload["status"] != "paid" or payload["amount"] != refund["amount"]
+                       or payload["date"] > refund["date"].isoformat()):
+            raise ValueError("Изменение платежа противоречит проведённому возврату.")
     # Fields and table names come only from the registered connector schema.
     fields = _FIELDS[kind]
     columns = ",".join(fields)
@@ -314,8 +326,12 @@ class Store:
         data = []
         for record in conn.execute(
             """
-            SELECT id,date,time,donor AS donor_id,channel,program,campaign,campaign_id,amount,fee,status,kind,recurring,original_id
-            FROM payments WHERE date>=%s AND date<=%s ORDER BY date DESC,time DESC,id DESC
+            SELECT p.id,p.date,p.time,p.donor AS donor_id,p.channel,p.program,p.campaign,p.campaign_id,
+                   p.amount,p.fee,p.status,p.kind,p.recurring,p.original_id,original.date AS original_date
+            FROM payments p LEFT JOIN payments original ON original.id=p.original_id
+            WHERE p.date>=%s AND p.date<=%s ORDER BY p.date DESC,p.time DESC,
+                (SELECT max(provider_seq) FROM history
+                 WHERE source='payments' AND kind='payments' AND external_id=p.id) DESC NULLS LAST, p.id DESC
         """,
             _month_bounds(month),
         ):
