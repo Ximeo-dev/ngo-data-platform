@@ -31,7 +31,7 @@ class Provider:
                 except (OSError, ValueError):
                     logging.exception("Не удалось создать событие источника %s", source)
 
-    def maintain_calendar(self, stop, follow):
+    def maintain_calendar(self, stop, follow, ready=None):
         covered = {}
         while not stop.is_set():
             now = datetime.now(_MOSCOW)
@@ -43,6 +43,8 @@ class Provider:
                 except (OSError, ValueError):
                     failed = True
                     logging.exception("Не удалось дополнить историю источника %s", source)
+            if ready is not None:
+                ready.set()
             if not follow and not failed:
                 return
             next_hour = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
@@ -169,12 +171,17 @@ if __name__ == "__main__":
     server = make_server(provider, "0.0.0.0", int(os.getenv("PROVIDER_PORT", "8090")))
     stop = threading.Event()
     worker = threading.Thread(target=provider.generate, args=(stop, interval), daemon=True)
-    worker.start()
     if os.getenv("DEFER_CALENDAR") != "1":
-        calendar_worker = threading.Thread(target=provider.maintain_calendar, args=(stop, interval > 0), daemon=True)
+        ready = threading.Event()
+        calendar_worker = threading.Thread(target=provider.maintain_calendar, args=(stop, interval > 0, ready), daemon=True)
         calendar_worker.start()
+        if not ready.wait(75):
+            raise SystemExit("Не удалось подготовить календарную историю источников")
+    worker.start()
     try:
         server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
         stop.set()
         server.server_close()

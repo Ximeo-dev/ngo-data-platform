@@ -193,7 +193,7 @@ class Application:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Ryadom/2.7"
+    server_version = "Ryadom/2.8"
 
     def __init__(self, *args, app, **kwargs):
         self.app = app
@@ -401,10 +401,13 @@ def main():
         parser.error("Интервал должен быть положительным")
     app = Application(os.environ.get("DATABASE_URL", ""), args.retry_interval)
     server = ThreadingHTTPServer((os.environ.get("HTTP_BIND","127.0.0.1"), args.port), partial(Handler, app=app))
-    worker = threading.Thread(target=watch_sources, args=(app.store, app.stop_event, app.retry_interval), daemon=True)
+    ready = threading.Event()
+    worker = threading.Thread(target=watch_sources, args=(app.store, app.stop_event, app.retry_interval, ready), daemon=True)
     worker.start()
-    print(f"Рядом · PostgreSQL · http://127.0.0.1:{server.server_port}/", flush=True)
     try:
+        if not ready.wait(120):
+            raise SystemExit("Не удалось завершить начальную проверку источников")
+        print(f"Рядом · PostgreSQL · http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass

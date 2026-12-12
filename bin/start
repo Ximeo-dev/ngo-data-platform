@@ -44,7 +44,7 @@ start_services() {
 }
 if [ -f images.tar.gz ]; then
   wanted=$(cat images.id)
-  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.7 ryadom-postgres:16.16 2>/dev/null || true)
+  installed=$(docker image inspect --format '{{.Id}}' ryadom-platform:2.8 ryadom-postgres:16.16 2>/dev/null || true)
   if [ "$installed" != "$wanted" ]; then
     docker load -i images.tar.gz
   fi

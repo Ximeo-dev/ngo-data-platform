@@ -19,7 +19,8 @@ services:
       retries: 30
     restart: unless-stopped
   providers:
-    image: ryadom-platform:2.7
+    image: ryadom-platform:2.8
+    stop_signal: SIGINT
     pull_policy: never
     command: ["python", "-m", "backend.provider_service"]
     environment:
@@ -37,7 +38,8 @@ services:
     restart: unless-stopped
   app:
     build: .
-    image: ryadom-platform:2.7
+    image: ryadom-platform:2.8
+    stop_signal: SIGINT
     pull_policy: never
     environment:
       PGHOST: db
@@ -90,7 +92,7 @@ services:
     restart: unless-stopped
   tests:
     profiles: [test]
-    image: ryadom-platform:2.7
+    image: ryadom-platform:2.8
     pull_policy: never
     environment:
       TEST_DATABASE_URL: host=db dbname=postgres user=postgres
