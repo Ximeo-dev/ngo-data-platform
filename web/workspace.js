@@ -474,7 +474,7 @@
         refund: 'Сумма возврата уменьшит чистые поступления в месяце выбранной даты.',
         correction: 'Проведёт ожидающий платёж выбранного месяца.',
         stage: 'Источник опубликует пакет. После загрузки он появится в журнале.',
-        failure: 'В журнале появится ошибка загрузки и затем результат повторной попытки.'
+        failure: `Пакет останется в источнике. Через ${ctx.data.retry_seconds} с платформа повторит загрузку. Можно загрузить его вручную раньше.`
       };
       help.textContent = hints[scenario];
       if (apply.disabled || !['refund', 'correction'].includes(scenario)) return;
@@ -514,7 +514,12 @@
         ui.notify(result.message || (staged ? 'Платёж ожидает загрузки' : 'Загрузка завершена'));
         if (ctx.container.isConnected) await ui.refresh();
       } catch (e) {
-        ui.notify(e.message || 'Не удалось выполнить загрузку');
+        const message = e.message || 'Не удалось выполнить загрузку';
+        const help = container.querySelector('dialog[open] [data-scenario-help]');
+        if (help) {
+          help.textContent = message;
+          help.setAttribute('role', 'alert');
+        } else ui.notify(message);
       } finally {
         state.busy = false;
         buttons.forEach((b) => (b.disabled = false));

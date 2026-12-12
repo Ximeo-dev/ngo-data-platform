@@ -70,6 +70,15 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(0, restored.sync()["inserted"])
         self.assertEqual("ok", restored.snapshot()["sources"][0]["status"])
 
+    def test_file_notification_does_not_bypass_a_failed_delivery(self):
+        failed = self.store.sync("failure", event_date="2026-09-30")
+        notice = self.store.sync(trigger="packet", packet_number=2)
+        self.assertEqual("error", notice["status"])
+        self.assertEqual(failed["id"], self.store.snapshot()["runs"][0]["id"])
+        self.store.stage("new", event_date="2026-09-30")
+        self.assertEqual(6, self.store.sync(trigger="retry")["inserted"])
+        self.assertIsNone(self.store.sync(trigger="packet", packet_number=3))
+
     def test_redelivered_record_is_ignored_and_invalid_page_is_atomic(self):
         before = self.store.snapshot()
         all_events = list(self.store.files.read("payments"))

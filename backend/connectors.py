@@ -445,6 +445,8 @@ class SourceFiles:
                         seq = number * _PACKET_WIDTH + index
                         if seq > after:
                             yield seq, kind, record
+                    if not index:
+                        raise ValueError(f"Пустой пакет {number:08}")
                     if (
                         number == after // _PACKET_WIDTH
                         and index < after % _PACKET_WIDTH

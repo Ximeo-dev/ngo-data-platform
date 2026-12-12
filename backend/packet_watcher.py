@@ -9,7 +9,7 @@ from inotify_simple import INotify, flags
 from .connectors import SOURCE_NAMES, _EXTENSIONS
 
 
-def watch_sources(store, stop, retry_seconds):
+def watch_sources(store, stop, retry_seconds, ready=None):
     mask = flags.CREATE | flags.MOVED_TO | flags.CLOSE_WRITE | flags.DELETE_SELF | flags.MOVE_SELF
     while not stop.is_set():
         try:
@@ -36,9 +36,12 @@ def watch_sources(store, stop, retry_seconds):
                             retry_at[source] = monotonic() + retry_seconds
                         else:
                             retry_at.pop(source, None)
-                    pending = {source: ("retry", None) for source, at in retry_at.items() if at <= monotonic()}
+                    if ready is not None:
+                        ready.set()
+                    pending = {}
                     # The timeout only checks shutdown and failed jobs; idle sources are never queried here.
-                    for event in watcher.read(timeout=1000):
+                    delay = max(0, min(retry_at.values()) - monotonic()) if retry_at else 1
+                    for event in watcher.read(timeout=min(1000, int(delay * 1000) + 1)):
                         if event.mask & flags.Q_OVERFLOW:
                             pending = {source: ("startup", None) for source in SOURCE_NAMES}
                             break
@@ -62,6 +65,9 @@ def watch_sources(store, stop, retry_seconds):
                             previous = pending.get(source)
                             if previous is None or (previous[1] is not None and number > previous[1]):
                                 pending[source] = ("packet", number)
+                    for source, at in retry_at.items():
+                        if at <= monotonic():
+                            pending[source] = ("retry", None)
         except OSError:
             logging.exception("Не удалось наблюдать за каталогами источников")
             stop.wait(retry_seconds)

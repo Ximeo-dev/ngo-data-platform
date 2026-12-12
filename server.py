@@ -139,8 +139,9 @@ class Application:
             raise ValueError("За выбранный месяц нет данных")
         for source in data["sources"]:
             source.update(SOURCE_DESCRIPTIONS[source["id"]])
-        data["today"] = now()[:10]
+        data["today"] = today
         data["event_seconds"] = self.event_interval
+        data["retry_seconds"] = self.retry_interval
         return data
 
     def live_payment(self):
@@ -268,7 +269,10 @@ class Handler(BaseHTTPRequestHandler):
                     if source not in SOURCE_NAMES or scenario not in ("normal","new","pending","refund","correction","failure"):
                         raise ValueError("Неизвестный источник или сценарий")
                     fn = self.app.store.sync if url.path == "/api/sync" else self.app.store.stage
-                    result = fn(scenario=scenario, source=source, event_date=data.get("date"), payment_id=data.get("payment_id"))
+                    try:
+                        result = fn(scenario=scenario, source=source, event_date=data.get("date"), payment_id=data.get("payment_id"))
+                    except OSError:
+                        return self.send_json({"error": "Источник недоступен. Проверьте подключение и повторите попытку."}, 503)
                     return self.send_json(result)
                 return self.send_json({"error": "Действие не найдено"}, 404)
             if url.path == "/api/excel-credentials":
@@ -330,7 +334,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_content(content, XLSX, name=f"ryadom-workspace-{mode}.xlsx")
             if url.path == "/api/reconcile":
                 self.app.snapshot(month)
-                return self.send_json(self.app.store.reconcile(month))
+                try:
+                    return self.send_json(self.app.store.reconcile(month))
+                except OSError:
+                    return self.send_json({"error": "Платёжный кабинет недоступен. Повторите сверку позже."}, 503)
             if url.path == "/api/snapshot":
                 return self.send_json(self.app.snapshot(month))
             if url.path == "/api/exports":

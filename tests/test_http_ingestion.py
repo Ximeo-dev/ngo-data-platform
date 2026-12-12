@@ -33,6 +33,14 @@ def cabinet(source_dir):
 
 
 class HttpSourceTests(unittest.TestCase):
+    def test_empty_packet_cannot_be_skipped_by_later_deliveries(self):
+        with tempfile.TemporaryDirectory() as upstream, cabinet(upstream) as (url, provider):
+            provider.files._write("payments", 2, [])
+            provider.files.stage("payments", "new", event_date="2026-10-04")
+            for adapter in (provider.files, SourceAdapters(upstream, provider_url=url)):
+                with self.subTest(adapter=type(adapter).__name__), self.assertRaisesRegex(ValueError, "Пустой пакет"):
+                    list(adapter.read("payments"))
+
     def test_selected_date_and_payment_across_sources_and_months(self):
         with (
             isolated_database() as dsn,

@@ -186,7 +186,7 @@ class Store:
                 )
         except (OSError, ValueError, KeyError, TypeError, psycopg.IntegrityError, psycopg.DataError) as error:
             status = "error"
-            message = str(error).splitlines()[0] or "Ошибка чтения источника."
+            message = str(error).partition("\n")[0] or "Ошибка чтения источника."
             inserted = updated = 0
             conn.execute("UPDATE sources SET last_attempt=%s,state='error' WHERE source=%s", (stamp, source))
         else:
@@ -214,6 +214,12 @@ class Store:
             cursor = self._lock_source(conn, source)
             if packet_number is not None and cursor // _PACKET_WIDTH >= packet_number:
                 return None  # The manual load or an earlier notification already consumed this packet.
+            if trigger == "packet" and conn.execute(
+                "SELECT state FROM sources WHERE source=%s", (source,)
+            ).fetchone()["state"] == "error":
+                # The notification from a failed manual load arrives after its transaction commits.
+                # Leave the cursor untouched and ask the watcher to schedule the usual retry.
+                return {"status": "error"}
             if scenario != "normal":
                 self.files.stage(source, "new" if scenario == "failure" else scenario, event_date, payment_id)
             return self._receive(conn, source, trigger, cursor, partial=scenario == "failure")

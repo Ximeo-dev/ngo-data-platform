@@ -89,6 +89,8 @@ class Provider:
                             items.append(
                                 {"cursor": seq, "entity": entity, "record": record}
                             )
+                if not last_row:
+                    raise ValueError(f"Пустой пакет {number:08}")
                 if (
                     number == after // _PACKET_WIDTH
                     and last_row < after % _PACKET_WIDTH
