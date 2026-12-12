@@ -72,7 +72,10 @@ def odata_response(path, query, read_view, *, feed_url="http://127.0.0.1:8765/od
     opts = {k: values[0] for k, values in query.items() if values}
     ieee754 = "ieee754compatible=true" in (opts.get("$format", "") + accept).lower()
     content_type = "application/json;odata.metadata=minimal;IEEE754Compatible=" + str(ieee754).lower()
-    dump = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+    def dump(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
     if not resource:
         return 200, content_type, dump({"@odata.context": feed_url + "$metadata",
             "value": [{"name": name, "kind": "EntitySet", "url": name} for name in CATALOG]})
