@@ -120,7 +120,17 @@ class Application:
                 keys = sql.SQL(", ").join(sql.Identifier(key) for key in spec["keys"])
                 if limit is not None:
                     date_field = next((c["name"] for c in spec["columns"] if c["type"] == "date"), None)
-                    if date_field:
+                    # Several events can share a minute. Source sequence breaks ties across
+                    # calendar, manual and automatic IDs, which have different prefixes.
+                    if name == "payments":
+                        keys = sql.SQL("""payment_date DESC, paid_time DESC,
+                            (SELECT max(provider_seq) FROM public.history WHERE source='payments'
+                             AND kind='payments' AND external_id=payment_id) DESC NULLS LAST, payment_id DESC""")
+                    elif name == "crm_events":
+                        keys = sql.SQL("""event_date DESC,
+                            (SELECT max(provider_seq) FROM public.history WHERE source='crm'
+                             AND kind='crm_events' AND external_id=event_id) DESC NULLS LAST, event_id DESC""")
+                    elif date_field:
                         keys = sql.SQL("{} DESC, {}").format(sql.Identifier(date_field), keys)
                 statement = sql.SQL("SELECT {} FROM analytics.{} ORDER BY {}").format(fields, sql.Identifier(name), keys)
                 if limit is None:
@@ -132,7 +142,8 @@ class Application:
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
             raise ValueError("Ожидается месяц в формате ГГГГ-ММ")
         data = self.store.snapshot(month)
-        current = now()[:7]
+        today = now()[:10]
+        current = today[:7]
         if current not in data["months"]:
             data["months"] = sorted([*data["months"], current])
         if month not in data["months"]:
@@ -148,11 +159,16 @@ class Application:
         today = datetime.now(MOSCOW).date()
         with connect(self.dsn) as conn:
             row = conn.execute(
-                """SELECT id, date, time, amount FROM payments
-                   WHERE id LIKE %s AND date >= %s AND date <= %s
-                   ORDER BY id DESC LIMIT 1""", ("RD-L%", today.replace(day=1), today)
+                """SELECT id, date, time, amount FROM payments p
+                   WHERE kind='payment' AND status='paid' AND date BETWEEN %s AND %s
+                   ORDER BY date DESC, time DESC,
+                     (SELECT max(provider_seq) FROM history
+                      WHERE source='payments' AND kind='payments' AND external_id=p.id) DESC NULLS LAST,
+                     id DESC LIMIT 1""", (today.replace(day=1), today)
             ).fetchone()
-        return {"month": today.isoformat()[:7], "payment": row, "event_seconds": self.event_interval}
+            sources = conn.execute("SELECT source AS id, state AS status, last_success FROM sources").fetchall()
+        return {"month": today.isoformat()[:7], "payment": row, "event_seconds": self.event_interval,
+                "sources": sources}
 
     def exports(self, month):
         with connect(self.dsn) as conn:

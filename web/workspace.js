@@ -175,7 +175,7 @@
     const { esc, icon } = ui;
     const filters = ui.filters || {};
     Object.assign(state, {
-      ordered: latestFirst(data.payments),
+      ordered: data.payments,
       q: filters.id || '',
       channel: filters.channel || '',
       program: filters.program || '',
@@ -203,7 +203,7 @@
     }
     ctx.update = (next) => {
       ctx.data = next;
-      state.ordered = latestFirst(next.payments);
+      state.ordered = next.payments;
       const select = container.querySelector('[data-field="channel"]');
       const existing = new Set(Array.from(select.options, opt => opt.value));
       for (const channel of unique(next.payments.map(p => p.channel))) {
@@ -251,7 +251,7 @@
       tab: ui.filters?.tab === 'aid' ? 'aid' : 'expenses',
       page: 1
     });
-    const expenses = latestFirst(data.expenses),
+    let expenses = latestFirst(data.expenses),
       aid = latestFirst(data.aid);
     function factLink(kind, id, label = id) {
       return `<button type="button" class="ws-link" data-fact-kind="${kind}" data-fact-id="${esc(id)}">${esc(label)}</button>`;
@@ -325,6 +325,11 @@
       container.innerHTML = `<div class="ws-programs">${cards}</div><section class="ws-card"><div class="ws-card-top"><div><h2>${esc(state.program || 'Все программы')}</h2>${state.program ? `<button type="button" class="ws-link ws-sub" data-action="all-programs">Показать все программы</button>` : ''}</div><div class="ws-tabs" role="group" aria-label="Раздел программы"><button type="button" class="ws-tab" data-action="tab-expenses" aria-pressed="${state.tab === 'expenses'}">Расходы</button><button type="button" class="ws-tab" data-action="tab-aid" aria-pressed="${state.tab === 'aid'}">Факты помощи</button></div></div><div data-ws-program-results></div></section>`;
       drawTable();
     }
+    ctx.update = (next) => {
+      expenses = latestFirst(next.expenses);
+      aid = latestFirst(next.aid);
+      render();
+    };
     ctx.onProgram = (name) => {
       state.program = state.program === name ? '' : name;
       state.page = 1;
@@ -377,11 +382,7 @@
       startup: 'При запуске',
       retry: 'Повтор после ошибки'
     };
-    const runs = [...data.runs].sort(
-      (a, b) =>
-        String(b.started_at).localeCompare(String(a.started_at)) ||
-        String(b.id).localeCompare(String(a.id), 'ru', { numeric: true })
-    );
+    let runs = data.runs;
     function journal() {
       state.page = Math.max(1, Math.min(state.page, Math.max(1, Math.ceil(runs.length / rowsPerPage))));
       const slice = runs.slice((state.page - 1) * rowsPerPage, state.page * rowsPerPage);
@@ -437,11 +438,18 @@
         </section>`;
       journal();
     }
+    ctx.update = (next) => {
+      if (state.busy) return;
+      ctx.data = next;
+      runs = next.runs;
+      container.querySelector('.ws-sources').innerHTML = next.sources.map(sourceCard).join('');
+      journal();
+    };
     function eventDialog(source) {
       const scenarios =
         source === 'payments' ? ['new', 'pending', 'refund', 'correction', 'stage', 'failure'] : ['stage'];
       const fields = `<p class="ws-muted">${esc(sourcesById[source]?.name || source)}</p>
-        <label>Дата события<input type="date" data-field="event-date" value="${esc(data.today)}" required></label>
+        <label>Дата события<input type="date" data-field="event-date" value="${esc(ctx.data.today)}" required></label>
         <label>Учебное событие${c.select(
         'scenario',
         'Учебное событие',
@@ -553,8 +561,12 @@
     const { state, container, data, ui, c } = ctx;
     const { esc, icon, money } = ui;
     const month = data.month;
-    const paid = data.payments.filter((p) => p.status === 'paid' && p.kind === 'payment');
-    const net = data.payments.reduce((sum, p) => sum + moneyImpact(p), 0);
+    ctx.update = (next) => {
+      const paid = next.payments.filter((p) => p.status === 'paid' && p.kind === 'payment');
+      const net = next.payments.reduce((sum, p) => sum + moneyImpact(p), 0);
+      container.querySelector('[data-export-net]').textContent = money(net, true);
+      container.querySelector('[data-export-count]').textContent = paid.length.toLocaleString('ru-RU');
+    };
     Object.assign(state, { items: [], loading: true, busy: false, error: '', page: 1 });
     function history() {
       const target = container.querySelector('[data-ws-versions]');
@@ -596,7 +608,8 @@
     }
     function render() {
       const createButton = c.button('create-export', 'Сохранить версию', 'plus', 'ws-primary', state.busy);
-      container.innerHTML = `<section class="ws-card ws-export"><div class="ws-export-top"><div class="ws-symbol">${icon('file')}</div><div><h2>Финансовый отчёт</h2><p class="ws-muted">${esc(periodTitle(month))}</p></div></div><div class="ws-export-kpis"><div><span class="ws-muted">Чистые поступления</span><strong class="ws-total">${esc(money(net, true))}</strong></div><div><span class="ws-muted">Проведено пожертвований</span><strong class="ws-total">${paid.length.toLocaleString('ru-RU')}</strong></div></div><div class="ws-export-actions"><div class="ws-actions">${createButton}<a class="ws-btn" href="/api/download?month=${encodeURIComponent(month)}&amp;format=csv" download>${icon('download')}Скачать CSV</a></div><p class="ws-muted">Сохранённая версия доступна в Excel. CSV содержит текущие операции за месяц.</p></div></section><section class="ws-card"><div class="ws-card-top"><h2>История версий</h2>${c.button('reload-exports', 'Обновить', 'refresh', state.busy)}</div><div data-ws-versions aria-live="polite"></div></section>`;
+      container.innerHTML = `<section class="ws-card ws-export"><div class="ws-export-top"><div class="ws-symbol">${icon('file')}</div><div><h2>Финансовый отчёт</h2><p class="ws-muted">${esc(periodTitle(month))}</p></div></div><div class="ws-export-kpis"><div><span class="ws-muted">Чистые поступления</span><strong class="ws-total" data-export-net></strong></div><div><span class="ws-muted">Проведено пожертвований</span><strong class="ws-total" data-export-count></strong></div></div><div class="ws-export-actions"><div class="ws-actions">${createButton}<a class="ws-btn" href="/api/download?month=${encodeURIComponent(month)}&amp;format=csv" download>${icon('download')}Скачать CSV</a></div><p class="ws-muted">Сохранённая версия доступна в Excel. CSV содержит текущие операции за месяц.</p></div></section><section class="ws-card"><div class="ws-card-top"><h2>История версий</h2>${c.button('reload-exports', 'Обновить', 'refresh', state.busy)}</div><div data-ws-versions aria-live="polite"></div></section>`;
+      ctx.update(data);
       history();
     }
     async function load() {
@@ -626,8 +639,7 @@
       try {
         const item = await post(ui, '/api/exports', { month });
         ui.notify(`Версия ${item.version} сохранена`);
-        state.page = 1;
-        await load();
+        if (container.isConnected) await ui.refresh();
       } catch (e) {
         ui.notify(e.message || 'Не удалось сохранить версию');
       } finally {
@@ -637,7 +649,7 @@
       }
     }
     ctx.action = (action) => {
-      if (action === 'reload-exports') return load();
+      if (action === 'reload-exports' && !state.busy) return ui.refresh();
       if (action === 'create-export') return save();
       if (action === 'next' || action === 'prev') {
         state.page += action === 'next' ? 1 : -1;

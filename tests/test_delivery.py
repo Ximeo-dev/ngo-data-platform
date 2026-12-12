@@ -4,6 +4,7 @@ from datetime import datetime
 from io import BytesIO, StringIO
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from backend.db import connect
@@ -58,7 +59,8 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(35184755, net)
 
     def test_latest_receipt_shows_only_committed_payments_for_current_month(self):
-        moment = datetime.now(MOSCOW)
+        moment = datetime(2026, 12, 12, 9, 15, tzinfo=MOSCOW)
+        self.enterContext(patch("server.datetime")).now.return_value = moment
         self.assertIsNone(self.app.live_payment()["payment"])
         self.app.store.files.stage_live("payments", moment)
         self.assertIsNone(self.app.live_payment()["payment"])
@@ -66,3 +68,32 @@ class DeliveryTests(unittest.TestCase):
         live = self.app.live_payment()
         self.assertEqual(moment.strftime("%Y-%m"), live["month"])
         self.assertEqual("RD-L00000002", live["payment"]["id"])
+
+    def test_preview_includes_latest_posted_events_even_with_same_minute_ties(self):
+        moment = datetime(2028, 3, 5, 10, 15, tzinfo=MOSCOW)
+        for source in ("payments", "crm"):
+            for _ in range(8):
+                self.app.store.files.stage_live(source, moment)
+            self.app.store.sync(source=source)
+        with self.app.reader() as read:
+            payments = read("payments", 6)
+            crm = read("crm_events", 6)
+        self.assertEqual("RD-L00000009", payments[0]["payment_id"])
+        self.assertEqual("CRM-L00000009", crm[0]["event_id"])
+        self.assertEqual([p["id"] for p in self.app.snapshot("2028-03")["payments"][:6]],
+                         [r["payment_id"] for r in payments])
+
+    def test_manual_receipt_uses_current_time_and_is_visible_in_live_and_preview(self):
+        moment = datetime(2027, 1, 1, 0, 1, tzinfo=MOSCOW)
+        self.enterContext(patch("server.datetime")).now.return_value = moment
+        self.app.store.files.stage_live("payments", moment)
+        with patch("backend.connectors.datetime", wraps=datetime) as clock:
+            clock.now.return_value = moment
+            self.app.store.sync("new")
+        live = self.app.live_payment()
+        self.assertEqual("RD-202701-D00000003-3", live["payment"]["id"])
+        with self.app.reader() as read:
+            first = read("payments", 1)[0]
+        self.assertEqual(moment.date(), first["payment_date"])
+        self.assertEqual(moment.time(), first["paid_time"])
+        self.assertEqual(live["payment"]["id"], first["payment_id"])

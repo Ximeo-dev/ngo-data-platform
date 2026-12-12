@@ -141,7 +141,7 @@ window.renderCatalog = async function (root, snapshot, ui) {
       const problem = source.status === 'error';
       return `<li><a href="#sources"><span class="source-mark" data-source="${esc(source.id)}">${icon(sourceIcon(source.id), 16)}</span>
         <span class="source-name">${esc(source.model)}</span><span class="source-format">${esc(source.format.split(' · ').pop())}</span>
-        <span class="source-dot${problem ? ' error' : ''}" role="img" aria-label="${problem ? 'Ошибка последней загрузки' : 'Загружен'}" title="${problem ? 'Ошибка последней загрузки' : 'Загружен'}"></span></a></li>`;
+        <span data-health="${esc(source.id)}" class="source-dot${problem ? ' error' : ''}" role="img" aria-label="${problem ? 'Ошибка последней загрузки' : 'Загружен'}" title="${problem ? 'Ошибка последней загрузки' : 'Загружен'}"></span></a></li>`;
     }).join('');
     const summaryViews = ['campaign_performance', 'monthly_finance', 'monthly_channels'];
     const groups = [

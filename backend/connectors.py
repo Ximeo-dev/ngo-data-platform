@@ -472,12 +472,15 @@ class SourceFiles:
         return {p["id"]: p for seq, kind, p in self.read("payments")}
 
     def _payment_changes(self, scenario, day, number, payment_id):
+        now = datetime.now(_MOSCOW)
         if scenario in ("new", "pending"):
             rng = random.Random(f"manual:{day}:{number}")
             for index in range(1, (3 if scenario == "new" else 1) + 1):
                 payment = payment_record(rng, day.month, day.day, index,
                                          status="paid" if scenario == "new" else "pending")
                 payment.update(id=f"RD-{day:%Y%m}-D{number:08}-{index}", date=day.isoformat())
+                if day == now.date():
+                    payment["time"] = now.strftime("%H:%M")
                 yield "payments", payment
             return
         records = self.latest_payments()
@@ -492,7 +495,10 @@ class SourceFiles:
         if row is None:
             raise ValueError("Для выбранной даты и операции нет подходящего платежа.")
         if scenario == "refund":
-            yield "payments", refund_record(row, day.isoformat())
+            refund = refund_record(row, day.isoformat())
+            if day == now.date():
+                refund["time"] = now.strftime("%H:%M")
+            yield "payments", refund
         else:
             yield "payments", dict(row, status="paid", fee=processing_fee(row["amount"], row["channel"]))
 

@@ -52,7 +52,7 @@
     year: 'numeric', month: '2-digit', timeZone: 'Europe/Moscow'
   }).format(new Date());
   const state = { page: 'data', month: currentMonth(), data: null, filters: {}, chart: 'total', token: 0 };
-  let updatePayments;
+  let updateWorkspace;
   let timer;
   function notify(message) {
     const toast = $('#toast');
@@ -175,6 +175,8 @@
       renderPage();
     } catch (e) {
       if (token !== state.token) return;
+      state.data = null;
+      updateWorkspace = null;
       root.innerHTML =
         '<section class="load-error"><h2>Не удалось открыть данные</h2><p>' +
         esc(e.message) +
@@ -190,8 +192,15 @@
     box.dataset.loading = 'true';
     const status = box.querySelector('[role="status"]');
     try {
-      const { month, payment, event_seconds } = await api('/api/live');
+      const { month, payment, event_seconds, sources } = await api('/api/live');
       if (!box.isConnected) return;
+      sideStatus({ sources });
+      for (const dot of document.querySelectorAll('[data-health]')) {
+        const failed = sources.find(s => s.id === dot.dataset.health)?.status === 'error';
+        dot.classList.toggle('error', failed);
+        dot.title = failed ? 'Ошибка последней загрузки' : 'Загружен';
+        dot.setAttribute('aria-label', dot.title);
+      }
       const line = payment
         ? `${money(payment.amount, true)} · ${date(payment.date)}, ${payment.time.slice(0, 5)} МСК · ${payment.id}`
         : 'Ожидаем первое пожертвование за месяц';
@@ -201,17 +210,20 @@
       link.href = '#payments?month=' + encodeURIComponent(month);
       link.hidden = false;
     } catch {
+      if (!box.isConnected) return;
       status.textContent = 'Не удалось проверить поступления';
+      $('#side-fresh').textContent = 'Нет связи с сервером';
+      $('.side-status .live-dot').style.background = '#c88a42';
     } finally {
       delete box.dataset.loading;
     }
   }
   function renderPage() {
-    updatePayments = null;
+    updateWorkspace = null;
     if (state.page === 'data') window.renderCatalog($('#content'), state.data, { icon, esc, api, refreshLivePayment });
     else if (state.page === 'overview') overview(state.data);
     else
-      updatePayments = Workspace.render(state.page, state.data, $('#content'), {
+      updateWorkspace = Workspace.render(state.page, state.data, $('#content'), {
         icon,
         esc,
         money,
@@ -241,7 +253,7 @@
   }
   function change(current, previous, positive) {
     if (!previous) return '<span>Нет сравнения за прошлый месяц</span>';
-    const diff = ((current - previous) / previous) * 100;
+    const diff = ((current - previous) / Math.abs(previous)) * 100;
     if (diff === 0) return '<span class="change neutral">0,0%</span><span>к прошлому месяцу</span>';
     return (
       '<span class="change ' +
@@ -298,10 +310,16 @@
     const [y, m] = data.month.split('-').map(Number);
     const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const arr = Array.from({ length: days }, (_, i) => ({ day: i + 1, income: 0, expense: 0 }));
+    let through = data.today.startsWith(data.month) ? Number(data.today.slice(-2)) : days;
+    function dayOf(row) {
+      const day = Number(row.date.slice(-2));
+      through = Math.max(through, day);
+      return arr[day - 1];
+    }
     for (const p of data.payments)
-      if (p.status === 'paid')
-        arr[Number(p.date.slice(-2)) - 1].income += p.kind === 'refund' ? -p.amount : p.amount - p.fee;
-    for (const e of data.expenses) arr[Number(e.date.slice(-2)) - 1].expense += e.amount;
+      if (p.status === 'paid') dayOf(p).income += p.kind === 'refund' ? -p.amount : p.amount - p.fee;
+    for (const e of data.expenses) dayOf(e).expense += e.amount;
+    arr.length = through;
     if (state.chart === 'total') {
       for (let i = 1; i < arr.length; i++) {
         arr[i].income += arr[i - 1].income;
@@ -310,11 +328,10 @@
     }
     return arr;
   }
-  function chart(data) {
+  function chart(data, arr) {
     const container = $('.plot-wrap');
     const w = container ? Math.max(240, container.clientWidth - 26) : 580;
-    const arr = dailySeries(data),
-      h = 207,
+    const h = 207,
       left = 50,
       top = 13,
       right = 12,
@@ -326,7 +343,8 @@
     const step = [1, 2, 2.5, 5, 10].find((s) => s * power >= raw) * power;
     const low = Math.floor(min / step) * step,
       high = Math.ceil(max / step) * step;
-    const x = (i) => left + (i * (w - left - right)) / (arr.length - 1);
+    const spacing = (w - left - right) / Math.max(1, arr.length - 1);
+    const x = (i) => left + (arr.length === 1 ? 0.5 : i) * spacing;
     const y = (n) => base - ((n - low) / (high - low)) * (base - top);
     const path = (key) =>
       arr.map((r, i) => (i ? 'L' : 'M') + x(i).toFixed(2) + ' ' + y(r[key]).toFixed(2)).join('');
@@ -351,7 +369,10 @@
         label +
         '</text>';
     }
-    const ticks = w < 400 ? [0, 7, 14, 21, arr.length - 1] : [0, 5, 10, 15, 20, 25, arr.length - 1];
+    const tickCount = Math.min(arr.length, Math.max(2, Math.floor((w - left - right) / 70) + 1), 7);
+    const ticks = Array.from({ length: tickCount }, (_, i) =>
+      Math.round(i * (arr.length - 1) / Math.max(1, tickCount - 1))
+    );
     const axis = ticks
       .map(
         (i, idx) =>
@@ -360,7 +381,7 @@
           '" y="' +
           (h - 5) +
           '" text-anchor="' +
-          (idx === ticks.length - 1 ? 'end' : idx === 0 ? 'start' : 'middle') +
+          (ticks.length === 1 ? 'middle' : idx === ticks.length - 1 ? 'end' : idx === 0 ? 'start' : 'middle') +
           '">' +
           (i === 0 || idx === ticks.length - 1
             ? esc(date(data.month + '-' + String(i + 1).padStart(2, '0')))
@@ -383,9 +404,9 @@
           '" data-day="' +
           i +
           '" x="' +
-          Math.max(left, x(i) - (x(1) - left) / 2) +
+          Math.max(left, x(i) - spacing / 2) +
           '" width="' +
-          (x(1) - left) * (i === 0 || i === arr.length - 1 ? 0.5 : 1) +
+          spacing * (arr.length > 1 && (i === 0 || i === arr.length - 1) ? 0.5 : 1) +
           '" y="' +
           top +
           '" height="' +
@@ -512,6 +533,11 @@
   function overview(data) {
     const sum = summarize(data);
     const failed = data.sources.filter((s) => s.status === 'error');
+    const arr = dailySeries(data);
+    const lastDate = data.month + '-' + String(arr.length).padStart(2, '0');
+    $('#page-desc').textContent = data.today.startsWith(data.month)
+      ? 'По ' + date(lastDate) + ' включительно · сравнение с итогом за весь прошлый месяц'
+      : names.overview[2];
     $('#content').innerHTML =
       (failed.length
         ? '<div class="warning-bar">' +
@@ -546,8 +572,7 @@
       ' Время загрузок — московское</span><button class="text-btn" data-page="sources">Журнал загрузок ' +
       icon('arrow-right', 14) +
       '</button></div>';
-    $('.plot-wrap').innerHTML = chart(data);
-    const arr = dailySeries(data);
+    $('.plot-wrap').innerHTML = chart(data, arr);
     const tip = $('.chart-tip');
     function showTip(el) {
       const r = arr[Number(el.dataset.day)],
@@ -677,9 +702,8 @@
       document.hidden ||
       !state.data ||
       document.querySelector('dialog[open]') ||
-      !['overview', 'sources', 'payments'].includes(state.page) ||
       $('#content').getAttribute('aria-busy') === 'true' ||
-      (state.page !== 'payments' && document.activeElement?.closest('input,select,[data-ws-runs],.plot'))
+      document.activeElement?.closest('.plot')
     )
       return;
     checking = true;
@@ -688,18 +712,23 @@
     try {
       const data = await api('/api/snapshot?month=' + encodeURIComponent(state.month));
       if (token !== state.token || page !== state.page || document.querySelector('dialog[open]')) return;
-      const changed = data.revision !== state.data.revision || data.runs[0]?.id !== state.data.runs[0]?.id;
+      const changed = data.revision !== state.data.revision || data.runs[0]?.id !== state.data.runs[0]?.id ||
+        data.today !== state.data.today;
       sideStatus(data);
       if (changed) {
-        const repaint =
-          page === 'sources' ||
-          data.revision !== state.data.revision ||
-          data.sources.some((s, i) => s.status !== state.data.sources[i]?.status);
+        const monthsChanged = data.months.join() !== state.data.months.join();
+        const repaint = page === 'sources' || data.today !== state.data.today ||
+          (page === 'programs'
+            ? JSON.stringify([data.expenses, data.aid]) !== JSON.stringify([state.data.expenses, state.data.aid])
+            : data.revision !== state.data.revision ||
+              data.sources.some((s, i) => s.status !== state.data.sources[i]?.status));
         state.data = data;
-        if (repaint && page === 'payments' && updatePayments) updatePayments(data);
+        if (monthsChanged) header();
+        if (repaint && updateWorkspace) updateWorkspace(data);
         else if (repaint) renderPage();
       }
     } catch {
+      if (token !== state.token) return;
       $('#side-fresh').textContent = 'Нет связи с сервером';
       $('.side-status .live-dot').style.background = '#c88a42';
     } finally {
